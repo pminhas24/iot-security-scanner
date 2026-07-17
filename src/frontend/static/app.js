@@ -14,6 +14,7 @@ function _loadSettings() {
       document.getElementById('setting-depth').value = s.scan_depth || 'full';
       document.getElementById('setting-ports').value = s.custom_ports || '';
       document.getElementById('setting-dryrun').checked = !!s.dry_run;
+      document.getElementById('setting-cve').checked = !!s.enable_cve_lookup;
       if (!s.subnet) {
         fetch('/api/network/detect')
           .then(r => r.json())
@@ -31,6 +32,7 @@ function saveSettings(e) {
     scan_depth: document.getElementById('setting-depth').value,
     custom_ports: document.getElementById('setting-ports').value.trim(),
     dry_run: document.getElementById('setting-dryrun').checked,
+    enable_cve_lookup: document.getElementById('setting-cve').checked,
   };
   fetch('/api/settings', {
     method: 'POST',

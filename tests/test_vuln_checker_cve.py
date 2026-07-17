@@ -1,0 +1,214 @@
+"""
+Integration tests for CVE lookup inside VulnerabilityChecker.check().
+
+The checker imports paramiko at module load (used only for SSH credential
+testing, which these tests deliberately avoid by using a non-credential
+port). paramiko isn't installed in this environment, so we register an
+empty stub module before importing the checker.
+
+A FakeCache stands in for the real CveCache so no NVD calls happen; we
+assert the CVE step runs after the existing checks, stamps the port, and
+feeds the risk score.
+"""
+
+import os
+import sys
+import types
+
+REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
+SRC = os.path.join(REPO_ROOT, 'src')
+sys.path.insert(0, SRC)
+
+# Stub paramiko (import-time dependency of the checker we don't exercise).
+sys.modules.setdefault('paramiko', types.ModuleType('paramiko'))
+
+if 'scanner' not in sys.modules:
+    _pkg = types.ModuleType('scanner')
+    _pkg.__path__ = [os.path.join(SRC, 'scanner')]
+    sys.modules['scanner'] = _pkg
+
+from scanner.vulnerability_checker import VulnerabilityChecker  # noqa: E402
+from scanner.models import (  # noqa: E402
+    PortInfo,
+    PortScanResult,
+    Severity,
+    VulnerabilityDetail,
+)
+from scanner.network_discovery import DiscoveredDevice  # noqa: E402
+
+
+class FakeCache:
+    """Stand-in for CveCache. Returns fresh (port=None) details per call."""
+
+    def __init__(self, results):
+        self._results = results
+        self.calls = []
+
+    def get_or_lookup(self, product, version, cpe):
+        self.calls.append((product, version, cpe))
+        return [
+            VulnerabilityDetail(
+                vuln_type=v.vuln_type, severity=v.severity,
+                details=v.details, remediation=v.remediation, port=None,
+            )
+            for v in self._results
+        ]
+
+
+def _device():
+    return DiscoveredDevice(ip_address="192.168.1.10")
+
+
+def _port_scan(port_info):
+    return PortScanResult(
+        ip_address="192.168.1.10",
+        open_ports=[port_info],
+        dangerous_ports=[],
+    )
+
+
+# Port 8000 is not a credential port (22/23/80/8080/8443) and not in the
+# dangerous-ports table, so check() runs only the CVE step on it.
+def _versioned_port():
+    return PortInfo(
+        port=8000, service="http-alt", product="lighttpd", version="1.4.55",
+        cpe="cpe:2.3:a:lighttpd:lighttpd:1.4.55:*:*:*:*:*:*:*",
+    )
+
+
+def _cve_detail():
+    return VulnerabilityDetail(
+        vuln_type="cve_match", severity=Severity.HIGH,
+        details="CVE-2024-1234: heap overflow", remediation="Patch.",
+        port=None,
+    )
+
+
+def test_check_adds_cve_findings_with_port_stamped():
+    cache = FakeCache([_cve_detail()])
+    vc = VulnerabilityChecker(cve_cache=cache)
+
+    report = vc.check(_device(), _port_scan(_versioned_port()), None)
+
+    cve_findings = [v for v in report.vulnerabilities if v.vuln_type == "cve_match"]
+    assert len(cve_findings) == 1
+    assert cve_findings[0].port == 8000  # stamped from the open port
+    assert cache.calls == [
+        ("lighttpd", "1.4.55", "cpe:2.3:a:lighttpd:lighttpd:1.4.55:*:*:*:*:*:*:*")
+    ]
+    # A HIGH CVE contributes its weight (15) to the risk score.
+    assert report.risk_score >= 15
+
+
+def test_check_without_cve_cache_adds_no_cve_findings():
+    vc = VulnerabilityChecker()  # default: caching/lookup disabled
+
+    report = vc.check(_device(), _port_scan(_versioned_port()), None)
+
+    assert not any(v.vuln_type == "cve_match" for v in report.vulnerabilities)
+
+
+def test_dry_run_skips_cve_lookup():
+    cache = FakeCache([_cve_detail()])
+    vc = VulnerabilityChecker(cve_cache=cache, dry_run=True)
+
+    report = vc.check(_device(), _port_scan(_versioned_port()), None)
+
+    assert cache.calls == []
+    assert not any(v.vuln_type == "cve_match" for v in report.vulnerabilities)
+
+
+def test_ports_without_version_info_are_skipped():
+    bare_port = PortInfo(port=8000, service="unknown", product="", version="")
+    cache = FakeCache([_cve_detail()])
+    vc = VulnerabilityChecker(cve_cache=cache)
+
+    vc.check(_device(), _port_scan(bare_port), None)
+
+    assert cache.calls == []  # nothing to look up
+
+
+def _cve(severity):
+    return VulnerabilityDetail(
+        vuln_type="cve_match", severity=severity,
+        details="cve", remediation="", port=80,
+    )
+
+
+def test_cves_truncated_to_top_5_by_severity_with_note():
+    # 7 CVEs of mixed severity on one port.
+    results = [
+        _cve(Severity.LOW), _cve(Severity.CRITICAL), _cve(Severity.MEDIUM),
+        _cve(Severity.HIGH), _cve(Severity.INFO), _cve(Severity.CRITICAL),
+        _cve(Severity.HIGH),
+    ]
+    cache = FakeCache(results)
+    vc = VulnerabilityChecker(cve_cache=cache)
+
+    report = vc.check(_device(), _port_scan(_versioned_port()), None)
+
+    cve_findings = [v for v in report.vulnerabilities if v.vuln_type == "cve_match"]
+    assert len(cve_findings) == 5
+    # Sorted most-severe first; lowest two (LOW, INFO) dropped.
+    severities = [v.severity for v in cve_findings]
+    assert severities[0] == Severity.CRITICAL
+    assert severities.count(Severity.CRITICAL) == 2
+    assert severities.count(Severity.HIGH) == 2
+    assert severities.count(Severity.MEDIUM) == 1
+    assert Severity.LOW not in severities
+    assert Severity.INFO not in severities
+    # All shown findings keep the real port stamped.
+    assert all(v.port == 8000 for v in cve_findings)
+
+    notes = [v for v in report.vulnerabilities if v.vuln_type == "cve_truncated"]
+    assert len(notes) == 1
+    assert "5 of 7 CVEs shown" in notes[0].details
+    assert notes[0].port == 8000
+    assert notes[0].severity == Severity.INFO
+
+
+def test_cves_not_truncated_when_five_or_fewer():
+    cache = FakeCache([_cve(Severity.HIGH) for _ in range(5)])
+    vc = VulnerabilityChecker(cve_cache=cache)
+
+    report = vc.check(_device(), _port_scan(_versioned_port()), None)
+
+    cve_findings = [v for v in report.vulnerabilities if v.vuln_type == "cve_match"]
+    assert len(cve_findings) == 5
+    assert not any(v.vuln_type == "cve_truncated" for v in report.vulnerabilities)
+
+
+def _rule(severity, vuln_type="default_credentials"):
+    return VulnerabilityDetail(
+        vuln_type=vuln_type, severity=severity,
+        details="rule", remediation="", port=22,
+    )
+
+
+def test_cve_contribution_capped_at_30():
+    vc = VulnerabilityChecker()
+    # 5 CRITICAL CVEs = 125 uncapped, but capped to 30.
+    score, _ = vc._compute_risk_score([_cve(Severity.CRITICAL) for _ in range(5)])
+    assert score == 30
+
+
+def test_rule_based_findings_are_not_capped():
+    vc = VulnerabilityChecker()
+    # 3 CRITICAL credential findings = 75, uncapped.
+    score, _ = vc._compute_risk_score([_rule(Severity.CRITICAL) for _ in range(3)])
+    assert score == 75
+
+
+def test_capped_cve_adds_on_top_of_rule_based():
+    vc = VulnerabilityChecker()
+    findings = [_rule(Severity.CRITICAL)] + [_cve(Severity.CRITICAL) for _ in range(5)]
+    # 25 (rule, uncapped) + min(125, 30) (cve, capped) = 55.
+    score, _ = vc._compute_risk_score(findings)
+    assert score == 55
+
+
+def test_cve_contribution_below_cap_is_unchanged():
+    vc = VulnerabilityChecker()
+    # One HIGH CVE = 15, below the cap, so unaffected.
+    score, _ = vc._compute_risk_score([_cve(Severity.HIGH)])
+    assert score == 15

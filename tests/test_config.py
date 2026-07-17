@@ -14,6 +14,17 @@ def test_load_returns_defaults_when_no_file(tmp_path, monkeypatch):
     assert result["scan_depth"] == "full"
     assert result["dry_run"] is False
     assert result["custom_ports"] == ""
+    assert result["enable_cve_lookup"] is False
+
+
+def test_save_and_load_enable_cve_lookup(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
+    from api import config
+    import importlib
+    importlib.reload(config)
+    config.save({"enable_cve_lookup": True})
+    result = config.load()
+    assert result["enable_cve_lookup"] is True
 
 
 def test_save_and_load_roundtrip(tmp_path, monkeypatch):

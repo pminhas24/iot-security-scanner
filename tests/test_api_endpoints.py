@@ -170,6 +170,7 @@ def _mock_scan_modules(captured):
         "scanner.port_scanner": ps_module,
         "scanner.device_fingerprinting": MagicMock(),
         "scanner.vulnerability_checker": vc_module,
+        "scanner.cve_cache": MagicMock(),
         "scanner.models": MagicMock(),
         "database": MagicMock(),
         "database.db_manager": db_module,
@@ -218,3 +219,28 @@ def test_scan_passes_dry_run_to_vulnerability_checker(client):
         _start_scan_and_wait(client, captured, "vc_kwargs")
 
     assert captured.get("vc_kwargs") == {"dry_run": True}
+
+
+def test_scan_without_cve_lookup_passes_no_cache(client):
+    from unittest.mock import patch
+    import sys
+
+    # enable_cve_lookup defaults to False; behavior is unchanged.
+    captured = {}
+    with patch.dict(sys.modules, _mock_scan_modules(captured)):
+        _start_scan_and_wait(client, captured, "vc_kwargs")
+
+    assert "cve_cache" not in captured.get("vc_kwargs", {})
+
+
+def test_scan_with_cve_lookup_passes_cache(client):
+    from unittest.mock import patch
+    import sys
+
+    client.post("/api/settings", json={"enable_cve_lookup": True})
+
+    captured = {}
+    with patch.dict(sys.modules, _mock_scan_modules(captured)):
+        _start_scan_and_wait(client, captured, "vc_kwargs")
+
+    assert captured.get("vc_kwargs", {}).get("cve_cache") is not None

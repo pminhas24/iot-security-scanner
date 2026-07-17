@@ -93,6 +93,15 @@ class DatabaseManager:
         discovered_at   TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS cve_cache (
+        cache_key       TEXT PRIMARY KEY,
+        cpe             TEXT,
+        product         TEXT DEFAULT '',
+        version         TEXT DEFAULT '',
+        results_json    TEXT NOT NULL DEFAULT '[]',
+        queried_at      TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_devices_scan_id ON devices(scan_id);
     CREATE INDEX IF NOT EXISTS idx_devices_ip ON devices(ip_address);
     CREATE INDEX IF NOT EXISTS idx_devices_risk ON devices(risk_score DESC);
@@ -618,6 +627,77 @@ class DatabaseManager:
                     VALUES ({', '.join([placeholder] * 6)})""",
                 params,
             )
+
+    # -------------------------------------------------------------------
+    # CVE cache storage (TTL policy lives in the CveCache wrapper)
+    # -------------------------------------------------------------------
+
+    def get_cached_cves(self, cache_key: str) -> Optional[dict]:
+        """
+        Return the cached CVE row for a key, or None if absent.
+
+        Returns a dict with ``results_json`` and ``queried_at``; freshness
+        is decided by the caller against its TTL.
+        """
+        if self._conn is None:
+            raise DatabaseError("Not connected to database")
+
+        placeholder = "?" if self.db_type == "sqlite" else "%s"
+        cursor = self._conn.cursor()
+        cursor.execute(
+            f"""SELECT results_json, queried_at FROM cve_cache
+                WHERE cache_key = {placeholder}""",
+            (cache_key,),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None
+        return dict(row) if self.db_type == "sqlite" \
+            else self._pg_row_to_dict(row, cursor)
+
+    def upsert_cve_cache(
+        self,
+        cache_key: str,
+        cpe: Optional[str],
+        product: str,
+        version: str,
+        results_json: str,
+    ) -> None:
+        """
+        Insert or replace a cached CVE result, refreshing queried_at to now.
+        """
+        if self._conn is None:
+            raise DatabaseError("Not connected to database")
+
+        try:
+            cursor = self._conn.cursor()
+            if self.db_type == "sqlite":
+                cursor.execute(
+                    """INSERT OR REPLACE INTO cve_cache
+                       (cache_key, cpe, product, version, results_json,
+                        queried_at)
+                       VALUES (?, ?, ?, ?, ?, datetime('now'))""",
+                    (cache_key, cpe, product, version, results_json),
+                )
+            else:
+                cursor.execute(
+                    """INSERT INTO cve_cache
+                       (cache_key, cpe, product, version, results_json,
+                        queried_at)
+                       VALUES (%s, %s, %s, %s, %s, NOW())
+                       ON CONFLICT (cache_key) DO UPDATE SET
+                           cpe = EXCLUDED.cpe,
+                           product = EXCLUDED.product,
+                           version = EXCLUDED.version,
+                           results_json = EXCLUDED.results_json,
+                           queried_at = EXCLUDED.queried_at""",
+                    (cache_key, cpe, product, version, results_json),
+                )
+            self._conn.commit()
+        except Exception as e:
+            if self._conn:
+                self._conn.rollback()
+            raise DatabaseError(f"Failed to upsert CVE cache: {e}")
 
     # -------------------------------------------------------------------
     # Query Methods

@@ -59,6 +59,21 @@
         <input id="setting-dryrun" type="checkbox" class="rounded accent-blue-500">
         <span class="text-sm text-gray-300">Dry Run</span>
       </label>
+      <div class="w-full sm:w-72">
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input id="setting-cve" type="checkbox" class="rounded accent-blue-500">
+          <span class="text-sm text-gray-300">Check known CVEs (NVD)</span>
+        </label>
+        <p class="text-xs text-gray-500 mt-1">
+          Cross-references fingerprinted services against the NVD vulnerability
+          database. This adds scan time &mdash; especially without an API key,
+          where NVD limits lookups to 5 requests every 30 seconds. Get a free
+          <a href="https://nvd.nist.gov/developers/request-an-api-key"
+             target="_blank" rel="noopener"
+             class="text-blue-400 hover:underline">NVD API key</a>
+          and set <code class="text-gray-400">NVD_API_KEY</code> for faster scans.
+        </p>
+      </div>
       <button type="submit"
               class="bg-green-700 hover:bg-green-600 px-4 py-1.5 rounded text-sm transition-colors">
         Save Settings
