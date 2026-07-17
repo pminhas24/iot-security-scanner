@@ -111,7 +111,7 @@ class NetworkDiscovery:
     ]
 
     # Ports probed to decide whether a host is alive during the TCP ping
-    # sweep fallback. A refused connection still proves the host is up.
+    # sweep. A refused connection still proves the host is up.
     PING_PROBE_PORTS = [80, 443, 22, 23, 445]
 
     def __init__(
@@ -287,7 +287,7 @@ class NetworkDiscovery:
     # -----------------------------------------------------------------------
 
     def _tcp_ping_sweep(self, network_range: str) -> list[DiscoveredDevice]:
-        """Fallback host discovery: TCP-probe every host in the range."""
+        """Host discovery: TCP-probe every host in the range for liveness."""
         try:
             network = ipaddress.ip_network(network_range, strict=False)
         except ValueError as e:
