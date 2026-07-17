@@ -2,15 +2,15 @@
 Network Discovery Module for IoT Security Scanner.
 
 Discovers devices on the local network using pure Python — no external
-nmap binary. Host discovery uses a scapy ARP sweep when scapy is installed
-and has the privileges to send raw Ethernet frames, falling back to a
-stdlib TCP "ping" sweep when it does not. Port detail comes from stdlib
-TCP-connect scans.
+nmap binary and no scapy. Host discovery is a stdlib TCP "ping" sweep;
+port detail comes from stdlib TCP-connect scans.
 
 This trades away nmap's -sV service/version detection and -O OS detection
-(a connect scan only learns that a port is open), in exchange for needing
-no bundled binary, no driver, and no elevation for the fallback path —
-the right fit for a download-and-double-click app.
+(a connect scan only learns that a port is open), and — having dropped the
+scapy ARP sweep — MAC addresses and OUI vendor lookups. In exchange it
+needs no bundled binary, no capture driver, and no elevation: it runs
+unprivileged anywhere Python does, the right fit for a
+download-and-double-click app.
 """
 
 import ipaddress
@@ -45,16 +45,6 @@ class DiscoveredDevice:
             "open_ports": self.open_ports,
             "os_guess": self.os_guess
         }
-
-
-class ScapyUnavailableError(Exception):
-    """Raised when a scapy ARP sweep cannot run.
-
-    Signals either that scapy is not importable or that sending raw frames
-    was denied (no elevation / no capture driver). Callers treat this as a
-    cue to fall back to the stdlib TCP ping sweep, not as a fatal error.
-    """
-    pass
 
 
 class NetworkScanError(Exception):
@@ -92,45 +82,16 @@ def _service_name(port: int) -> str:
     return SERVICE_NAMES.get(port, "unknown")
 
 
-def _run_arp_scan(network_range: str, timeout: float) -> list[tuple[str, str]]:
-    """Send an ARP sweep over ``network_range`` and return (ip, mac) pairs.
-
-    Uses scapy, imported lazily so the module works without it. Raises
-    :class:`ScapyUnavailableError` when scapy is missing or when the OS
-    denies raw-frame access (no elevation / no capture driver) — the
-    caller then falls back to a TCP ping sweep.
-    """
-    try:
-        from scapy.layers.l2 import ARP, Ether
-        from scapy.sendrecv import srp
-    except ImportError as e:
-        raise ScapyUnavailableError(f"scapy is not installed: {e}") from e
-
-    try:
-        packet = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=network_range)
-        answered, _ = srp(packet, timeout=timeout, verbose=0)
-    except PermissionError as e:
-        raise ScapyUnavailableError(
-            f"ARP sweep needs elevated privileges: {e}"
-        ) from e
-    except OSError as e:
-        # e.g. no capture driver (Npcap) on Windows, or no route.
-        raise ScapyUnavailableError(f"ARP sweep could not run: {e}") from e
-
-    return [(received.psrc, received.hwsrc) for _, received in answered]
-
-
 class NetworkDiscovery:
     """
     Pure-Python network discovery scanner.
 
-    Discovers active hosts (ARP sweep with a TCP-ping fallback) and can
-    scan individual devices for open ports via stdlib TCP connects.
+    Discovers active hosts via a stdlib TCP ping sweep and can scan
+    individual devices for open ports via stdlib TCP connects.
 
     Attributes:
         timeout: Retained for backward compatibility (overall budget hint).
         connect_timeout: Per-connection timeout for TCP probes, in seconds.
-        arp_timeout: How long the ARP sweep waits for replies, in seconds.
     """
 
     # Common IoT ports to scan.
@@ -157,7 +118,6 @@ class NetworkDiscovery:
         self,
         timeout: int = 300,
         connect_timeout: float = 0.5,
-        arp_timeout: float = 2.0,
     ):
         """
         Initialize the NetworkDiscovery scanner.
@@ -165,11 +125,9 @@ class NetworkDiscovery:
         Args:
             timeout: Retained for backward compatibility.
             connect_timeout: Per-connection TCP probe timeout in seconds.
-            arp_timeout: ARP sweep reply wait in seconds.
         """
         self.timeout = timeout
         self.connect_timeout = connect_timeout
-        self.arp_timeout = arp_timeout
 
     def get_local_ip(self) -> str:
         """
@@ -220,11 +178,12 @@ class NetworkDiscovery:
         self, network_range: Optional[str] = None
     ) -> list[DiscoveredDevice]:
         """
-        Discover active hosts on the network.
+        Discover active hosts on the network via a stdlib TCP ping sweep.
 
-        Tries a scapy ARP sweep first (fast, and it learns MAC addresses),
-        falling back to a stdlib TCP ping sweep when scapy is unavailable
-        or lacks the privileges to send raw frames.
+        Each host in the range is TCP-probed on a handful of common ports;
+        a connection or an active refusal (RST) proves the host is up. This
+        learns no MAC addresses — that needed the raw-frame ARP sweep, which
+        was dropped so discovery can run unprivileged everywhere.
 
         Args:
             network_range: Network range to scan (e.g., "192.168.1.0/24").
@@ -241,17 +200,7 @@ class NetworkDiscovery:
 
         logger.info(f"Starting host discovery on {network_range}")
 
-        try:
-            arp_results = _run_arp_scan(network_range, self.arp_timeout)
-        except ScapyUnavailableError as e:
-            logger.warning(
-                f"ARP sweep unavailable ({e}); falling back to TCP ping sweep"
-            )
-            devices = self._tcp_ping_sweep(network_range)
-        else:
-            devices = [
-                self._build_device(ip, mac=mac) for ip, mac in arp_results
-            ]
+        devices = self._tcp_ping_sweep(network_range)
 
         logger.info(f"Host discovery complete. Found {len(devices)} devices.")
         return devices
@@ -400,20 +349,21 @@ class NetworkDiscovery:
     def _build_device(
         self,
         ip_address: str,
-        mac: str = "",
         state: str = "up",
         open_ports: Optional[list[dict]] = None,
     ) -> DiscoveredDevice:
         """Assemble a DiscoveredDevice, resolving the hostname best-effort.
 
-        vendor and os_guess are left empty: they came from nmap's OUI
-        database and -O OS detection respectively, neither of which the
-        pure-Python scanner can reproduce.
+        mac_address, vendor, and os_guess are left empty: the MAC came from
+        the ARP sweep, and vendor/os_guess from nmap's OUI database and -O
+        OS detection — none of which the pure-Python connect scanner can
+        reproduce. The fields remain on the model for callers that still
+        read them.
         """
         return DiscoveredDevice(
             ip_address=ip_address,
             hostname=self._resolve_hostname(ip_address),
-            mac_address=mac,
+            mac_address="",
             vendor="",
             state=state,
             open_ports=open_ports if open_ports is not None else [],
@@ -428,9 +378,8 @@ class NetworkDiscovery:
             Dictionary with scanner settings (no live nmap stats anymore).
         """
         return {
-            "scanner": "pure-python (scapy ARP / TCP connect)",
+            "scanner": "pure-python (stdlib TCP connect)",
             "connect_timeout": self.connect_timeout,
-            "arp_timeout": self.arp_timeout,
         }
 
 
