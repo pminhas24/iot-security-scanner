@@ -1,23 +1,23 @@
 """
-Network Discovery Module for IoT Security Scanner
+Network Discovery Module for IoT Security Scanner.
 
-This module provides functionality to discover devices on the local network
-using Nmap. It identifies hosts, open ports, and basic device information.
+Discovers devices on the local network using pure Python — no external
+nmap binary. Host discovery uses a scapy ARP sweep when scapy is installed
+and has the privileges to send raw Ethernet frames, falling back to a
+stdlib TCP "ping" sweep when it does not. Port detail comes from stdlib
+TCP-connect scans.
+
+This trades away nmap's -sV service/version detection and -O OS detection
+(a connect scan only learns that a port is open), in exchange for needing
+no bundled binary, no driver, and no elevation for the fallback path —
+the right fit for a download-and-double-click app.
 """
 
+import ipaddress
 import logging
 import socket
-import subprocess
-import sys
 from dataclasses import dataclass, field
 from typing import Optional
-
-try:
-    import nmap
-except ImportError:
-    print("Error: python-nmap is not installed. Run: pip install python-nmap")
-    sys.exit(1)
-
 
 # Configure module logger
 logger = logging.getLogger(__name__)
@@ -47,8 +47,13 @@ class DiscoveredDevice:
         }
 
 
-class NmapNotFoundError(Exception):
-    """Raised when Nmap is not installed or not found in PATH."""
+class ScapyUnavailableError(Exception):
+    """Raised when a scapy ARP sweep cannot run.
+
+    Signals either that scapy is not importable or that sending raw frames
+    was denied (no elevation / no capture driver). Callers treat this as a
+    cue to fall back to the stdlib TCP ping sweep, not as a fatal error.
+    """
     pass
 
 
@@ -57,19 +62,78 @@ class NetworkScanError(Exception):
     pass
 
 
+# Well-known service names for the ports this scanner cares about. A
+# connect scan has no service-detection of its own, so this static table
+# stands in for nmap's port->name mapping.
+SERVICE_NAMES: dict[int, str] = {
+    21: "ftp",
+    22: "ssh",
+    23: "telnet",
+    25: "smtp",
+    53: "domain",
+    80: "http",
+    110: "pop3",
+    143: "imap",
+    443: "https",
+    445: "microsoft-ds",
+    554: "rtsp",
+    1883: "mqtt",
+    5683: "coap",
+    8080: "http-alt",
+    8443: "https-alt",
+    8883: "secure-mqtt",
+    9000: "cslistener",
+    49152: "upnp",
+}
+
+
+def _service_name(port: int) -> str:
+    """Best-effort service name for a port, or 'unknown'."""
+    return SERVICE_NAMES.get(port, "unknown")
+
+
+def _run_arp_scan(network_range: str, timeout: float) -> list[tuple[str, str]]:
+    """Send an ARP sweep over ``network_range`` and return (ip, mac) pairs.
+
+    Uses scapy, imported lazily so the module works without it. Raises
+    :class:`ScapyUnavailableError` when scapy is missing or when the OS
+    denies raw-frame access (no elevation / no capture driver) — the
+    caller then falls back to a TCP ping sweep.
+    """
+    try:
+        from scapy.layers.l2 import ARP, Ether
+        from scapy.sendrecv import srp
+    except ImportError as e:
+        raise ScapyUnavailableError(f"scapy is not installed: {e}") from e
+
+    try:
+        packet = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=network_range)
+        answered, _ = srp(packet, timeout=timeout, verbose=0)
+    except PermissionError as e:
+        raise ScapyUnavailableError(
+            f"ARP sweep needs elevated privileges: {e}"
+        ) from e
+    except OSError as e:
+        # e.g. no capture driver (Npcap) on Windows, or no route.
+        raise ScapyUnavailableError(f"ARP sweep could not run: {e}") from e
+
+    return [(received.psrc, received.hwsrc) for _, received in answered]
+
+
 class NetworkDiscovery:
     """
-    Network Discovery scanner using Nmap.
+    Pure-Python network discovery scanner.
 
-    This class provides methods to discover devices on a local network,
-    identify open ports, and gather basic device information.
+    Discovers active hosts (ARP sweep with a TCP-ping fallback) and can
+    scan individual devices for open ports via stdlib TCP connects.
 
     Attributes:
-        nmap_path: Optional path to nmap executable
-        timeout: Scan timeout in seconds
+        timeout: Retained for backward compatibility (overall budget hint).
+        connect_timeout: Per-connection timeout for TCP probes, in seconds.
+        arp_timeout: How long the ARP sweep waits for replies, in seconds.
     """
 
-    # Common IoT ports to scan
+    # Common IoT ports to scan.
     IOT_PORTS = [
         22,     # SSH
         23,     # Telnet
@@ -85,72 +149,27 @@ class NetworkDiscovery:
         49152,  # UPnP
     ]
 
-    def __init__(self, nmap_path: Optional[str] = None, timeout: int = 300):
+    # Ports probed to decide whether a host is alive during the TCP ping
+    # sweep fallback. A refused connection still proves the host is up.
+    PING_PROBE_PORTS = [80, 443, 22, 23, 445]
+
+    def __init__(
+        self,
+        timeout: int = 300,
+        connect_timeout: float = 0.5,
+        arp_timeout: float = 2.0,
+    ):
         """
         Initialize the NetworkDiscovery scanner.
 
         Args:
-            nmap_path: Optional path to nmap executable. If None, uses PATH.
-            timeout: Scan timeout in seconds (default: 300)
-
-        Raises:
-            NmapNotFoundError: If Nmap is not installed or accessible
+            timeout: Retained for backward compatibility.
+            connect_timeout: Per-connection TCP probe timeout in seconds.
+            arp_timeout: ARP sweep reply wait in seconds.
         """
         self.timeout = timeout
-        self.nmap_path = nmap_path
-        self._scanner: Optional[nmap.PortScanner] = None
-
-        self._verify_nmap_installation()
-        self._init_scanner()
-
-    @property
-    def scanner(self) -> nmap.PortScanner:
-        """Public accessor for the underlying nmap scanner instance."""
-        return self._scanner
-
-    def _verify_nmap_installation(self) -> None:
-        """
-        Verify that Nmap is installed and accessible.
-
-        Raises:
-            NmapNotFoundError: If Nmap is not found
-        """
-        try:
-            nmap_cmd = self.nmap_path or "nmap"
-            result = subprocess.run(
-                [nmap_cmd, "--version"],
-                capture_output=True,
-                text=True,
-                timeout=10
-            )
-            if result.returncode == 0:
-                version_line = result.stdout.split('\n')[0]
-                logger.info(f"Nmap found: {version_line}")
-            else:
-                raise NmapNotFoundError("Nmap returned non-zero exit code")
-        except FileNotFoundError:
-            error_msg = (
-                "Nmap is not installed or not in PATH. "
-                "Please install Nmap from https://nmap.org/download.html"
-            )
-            logger.error(error_msg)
-            raise NmapNotFoundError(error_msg)
-        except subprocess.TimeoutExpired:
-            error_msg = "Nmap version check timed out"
-            logger.error(error_msg)
-            raise NmapNotFoundError(error_msg)
-
-    def _init_scanner(self) -> None:
-        """Initialize the Nmap PortScanner instance."""
-        try:
-            if self.nmap_path:
-                self._scanner = nmap.PortScanner(nmap_search_path=(self.nmap_path,))
-            else:
-                self._scanner = nmap.PortScanner()
-            logger.debug("Nmap PortScanner initialized successfully")
-        except nmap.PortScannerError as e:
-            logger.error(f"Failed to initialize Nmap scanner: {e}")
-            raise NmapNotFoundError(f"Failed to initialize Nmap scanner: {e}")
+        self.connect_timeout = connect_timeout
+        self.arp_timeout = arp_timeout
 
     def get_local_ip(self) -> str:
         """
@@ -163,9 +182,9 @@ class NetworkDiscovery:
             NetworkScanError: If unable to determine local IP
         """
         try:
-            # Create a socket to determine local IP
+            # Create a socket to determine local IP (no packets are sent;
+            # connect() on a UDP socket just picks the outbound route).
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                # Doesn't actually connect, just determines route
                 s.connect(("8.8.8.8", 80))
                 local_ip = s.getsockname()[0]
                 logger.debug(f"Local IP detected: {local_ip}")
@@ -197,9 +216,15 @@ class NetworkDiscovery:
             logger.error(error_msg)
             raise NetworkScanError(error_msg)
 
-    def discover_hosts(self, network_range: Optional[str] = None) -> list[DiscoveredDevice]:
+    def discover_hosts(
+        self, network_range: Optional[str] = None
+    ) -> list[DiscoveredDevice]:
         """
-        Discover active hosts on the network using ping scan.
+        Discover active hosts on the network.
+
+        Tries a scapy ARP sweep first (fast, and it learns MAC addresses),
+        falling back to a stdlib TCP ping sweep when scapy is unavailable
+        or lacks the privileges to send raw frames.
 
         Args:
             network_range: Network range to scan (e.g., "192.168.1.0/24").
@@ -217,27 +242,16 @@ class NetworkDiscovery:
         logger.info(f"Starting host discovery on {network_range}")
 
         try:
-            # -sn: Ping scan (no port scan)
-            # -T4: Aggressive timing
-            self._scanner.scan(
-                hosts=network_range,
-                arguments="-sn -T4",
-                timeout=self.timeout
+            arp_results = _run_arp_scan(network_range, self.arp_timeout)
+        except ScapyUnavailableError as e:
+            logger.warning(
+                f"ARP sweep unavailable ({e}); falling back to TCP ping sweep"
             )
-        except nmap.PortScannerError as e:
-            error_msg = f"Host discovery scan failed: {e}"
-            logger.error(error_msg)
-            raise NetworkScanError(error_msg)
-        except Exception as e:
-            error_msg = f"Unexpected error during host discovery: {e}"
-            logger.error(error_msg)
-            raise NetworkScanError(error_msg)
-
-        devices = []
-        for host in self._scanner.all_hosts():
-            device = self._parse_host_info(host)
-            devices.append(device)
-            logger.debug(f"Discovered host: {device.ip_address} ({device.hostname})")
+            devices = self._tcp_ping_sweep(network_range)
+        else:
+            devices = [
+                self._build_device(ip, mac=mac) for ip, mac in arp_results
+            ]
 
         logger.info(f"Host discovery complete. Found {len(devices)} devices.")
         return devices
@@ -246,15 +260,16 @@ class NetworkDiscovery:
         self,
         ip_address: str,
         ports: Optional[list[int]] = None,
-        detect_os: bool = False
+        detect_os: bool = False,
     ) -> DiscoveredDevice:
         """
-        Perform detailed scan of a specific device.
+        Perform a TCP-connect port scan of a specific device.
 
         Args:
             ip_address: IP address of device to scan
             ports: List of ports to scan. If None, uses IOT_PORTS
-            detect_os: Whether to attempt OS detection (requires admin/root)
+            detect_os: Accepted for backward compatibility. OS detection
+                needs raw packets/nmap and is not performed here.
 
         Returns:
             DiscoveredDevice with scan results
@@ -265,37 +280,33 @@ class NetworkDiscovery:
         if ports is None:
             ports = self.IOT_PORTS
 
-        port_arg = ",".join(str(p) for p in ports)
-
-        # Build scan arguments
-        scan_args = f"-sV -T4 -p{port_arg}"
         if detect_os:
-            scan_args += " -O"
-
-        logger.info(f"Scanning device {ip_address} on ports: {port_arg}")
-
-        try:
-            self._scanner.scan(
-                hosts=ip_address,
-                arguments=scan_args,
-                timeout=self.timeout
+            logger.debug(
+                "OS detection requested but unsupported by the pure-Python "
+                "connect scanner; ignoring."
             )
-        except nmap.PortScannerError as e:
-            error_msg = f"Device scan failed for {ip_address}: {e}"
-            logger.error(error_msg)
-            raise NetworkScanError(error_msg)
-        except Exception as e:
-            error_msg = f"Unexpected error scanning {ip_address}: {e}"
-            logger.error(error_msg)
-            raise NetworkScanError(error_msg)
 
-        if ip_address not in self._scanner.all_hosts():
-            logger.warning(f"Host {ip_address} not found in scan results")
-            return DiscoveredDevice(ip_address=ip_address, state="down")
+        logger.info(
+            f"Scanning device {ip_address} on ports: "
+            f"{','.join(str(p) for p in ports)}"
+        )
 
-        return self._parse_host_info(ip_address, include_ports=True)
+        open_ports = self._scan_ports(ip_address, ports)
 
-    def quick_scan(self, network_range: Optional[str] = None) -> list[DiscoveredDevice]:
+        if open_ports:
+            state = "up"
+        elif self._is_host_alive(ip_address):
+            state = "up"
+        else:
+            state = "down"
+
+        return self._build_device(
+            ip_address, state=state, open_ports=open_ports
+        )
+
+    def quick_scan(
+        self, network_range: Optional[str] = None
+    ) -> list[DiscoveredDevice]:
         """
         Perform a quick scan: discover hosts and scan common IoT ports.
 
@@ -311,115 +322,116 @@ class NetworkDiscovery:
         if network_range is None:
             network_range = self.get_network_range()
 
-        port_arg = ",".join(str(p) for p in self.IOT_PORTS)
-
         logger.info(f"Starting quick scan on {network_range}")
 
-        try:
-            # -sS: TCP SYN scan (faster, requires admin on some systems)
-            # -sV: Version detection
-            # -T4: Aggressive timing
-            self._scanner.scan(
-                hosts=network_range,
-                arguments=f"-sS -sV -T4 -p{port_arg}",
-                timeout=self.timeout
+        devices = self.discover_hosts(network_range)
+        for device in devices:
+            device.open_ports = self._scan_ports(
+                device.ip_address, self.IOT_PORTS
             )
-        except nmap.PortScannerError as e:
-            # Fall back to connect scan if SYN scan fails (requires admin)
-            logger.warning(f"SYN scan failed, trying connect scan: {e}")
-            try:
-                self._scanner.scan(
-                    hosts=network_range,
-                    arguments=f"-sT -sV -T4 -p{port_arg}",
-                    timeout=self.timeout
-                )
-            except nmap.PortScannerError as e2:
-                error_msg = f"Quick scan failed: {e2}"
-                logger.error(error_msg)
-                raise NetworkScanError(error_msg)
-
-        devices = []
-        for host in self._scanner.all_hosts():
-            device = self._parse_host_info(host, include_ports=True)
-            devices.append(device)
 
         logger.info(f"Quick scan complete. Found {len(devices)} devices.")
         return devices
 
-    def _parse_host_info(self, host: str, include_ports: bool = False) -> DiscoveredDevice:
-        """
-        Parse host information from scan results.
+    # -----------------------------------------------------------------------
+    # Internal helpers (mockable seams for tests)
+    # -----------------------------------------------------------------------
 
-        Args:
-            host: IP address of the host
-            include_ports: Whether to include port information
+    def _tcp_ping_sweep(self, network_range: str) -> list[DiscoveredDevice]:
+        """Fallback host discovery: TCP-probe every host in the range."""
+        try:
+            network = ipaddress.ip_network(network_range, strict=False)
+        except ValueError as e:
+            raise NetworkScanError(f"Invalid network range {network_range}: {e}")
 
-        Returns:
-            DiscoveredDevice with parsed information
-        """
-        host_info = self._scanner[host]
+        devices: list[DiscoveredDevice] = []
+        for host in network.hosts():
+            ip = str(host)
+            if self._is_host_alive(ip):
+                devices.append(self._build_device(ip))
+        return devices
 
-        # Get hostname
-        hostname = ""
-        if "hostnames" in host_info and host_info["hostnames"]:
-            hostname = host_info["hostnames"][0].get("name", "")
-
-        # Get MAC address and vendor
-        mac_address = ""
-        vendor = ""
-        if "addresses" in host_info:
-            mac_address = host_info["addresses"].get("mac", "")
-        if "vendor" in host_info and mac_address:
-            vendor = host_info["vendor"].get(mac_address, "")
-
-        # Get state
-        state = host_info.get("status", {}).get("state", "unknown")
-
-        # Get open ports
+    def _scan_ports(self, ip_address: str, ports: list[int]) -> list[dict]:
+        """TCP-connect scan a list of ports, returning open-port dicts."""
         open_ports = []
-        if include_ports and "tcp" in host_info:
-            for port, port_info in host_info["tcp"].items():
-                if port_info.get("state") == "open":
-                    open_ports.append({
-                        "port": port,
-                        "service": port_info.get("name", "unknown"),
-                        "product": port_info.get("product", ""),
-                        "version": port_info.get("version", "")
-                    })
+        for port in ports:
+            if self._is_port_open(ip_address, port):
+                open_ports.append({
+                    "port": port,
+                    "service": _service_name(port),
+                    # A connect scan has no service-version detection.
+                    "product": "",
+                    "version": "",
+                })
+        return open_ports
 
-        # Get OS guess
-        os_guess = ""
-        if "osmatch" in host_info and host_info["osmatch"]:
-            os_guess = host_info["osmatch"][0].get("name", "")
+    def _is_host_alive(self, ip_address: str) -> bool:
+        """True if any probe port connects or is actively refused (RST)."""
+        for port in self.PING_PROBE_PORTS:
+            try:
+                with socket.create_connection(
+                    (ip_address, port), timeout=self.connect_timeout
+                ):
+                    return True
+            except ConnectionRefusedError:
+                # RST means the host is up but the port is closed.
+                return True
+            except (socket.timeout, TimeoutError, OSError):
+                continue
+        return False
 
+    def _is_port_open(self, ip_address: str, port: int) -> bool:
+        """True only if a TCP connect to the port succeeds."""
+        try:
+            with socket.create_connection(
+                (ip_address, port), timeout=self.connect_timeout
+            ):
+                return True
+        except (ConnectionRefusedError, socket.timeout, TimeoutError, OSError):
+            return False
+
+    def _resolve_hostname(self, ip_address: str) -> str:
+        """Best-effort reverse DNS lookup; empty string on failure."""
+        try:
+            return socket.gethostbyaddr(ip_address)[0]
+        except (socket.herror, socket.gaierror, OSError):
+            return ""
+
+    def _build_device(
+        self,
+        ip_address: str,
+        mac: str = "",
+        state: str = "up",
+        open_ports: Optional[list[dict]] = None,
+    ) -> DiscoveredDevice:
+        """Assemble a DiscoveredDevice, resolving the hostname best-effort.
+
+        vendor and os_guess are left empty: they came from nmap's OUI
+        database and -O OS detection respectively, neither of which the
+        pure-Python scanner can reproduce.
+        """
         return DiscoveredDevice(
-            ip_address=host,
-            hostname=hostname,
-            mac_address=mac_address,
-            vendor=vendor,
+            ip_address=ip_address,
+            hostname=self._resolve_hostname(ip_address),
+            mac_address=mac,
+            vendor="",
             state=state,
-            open_ports=open_ports,
-            os_guess=os_guess
+            open_ports=open_ports if open_ports is not None else [],
+            os_guess="",
         )
 
     def get_scan_stats(self) -> dict:
         """
-        Get statistics from the last scan.
+        Get static metadata describing the scanner configuration.
 
         Returns:
-            Dictionary with scan statistics
+            Dictionary with scanner settings (no live nmap stats anymore).
         """
-        if self._scanner is None:
-            return {}
-
-        try:
-            return {
-                "command_line": self._scanner.command_line(),
-                "scan_info": self._scanner.scaninfo(),
-                "hosts_scanned": len(self._scanner.all_hosts())
-            }
-        except Exception:
-            return {}
+        return {
+            "scanner": "pure-python (scapy ARP / TCP connect)",
+            "connect_timeout": self.connect_timeout,
+            "arp_timeout": self.arp_timeout,
+        }
 
 
 def setup_logging(level: int = logging.INFO, log_file: Optional[str] = None) -> None:
@@ -447,6 +459,7 @@ def setup_logging(level: int = logging.INFO, log_file: Optional[str] = None) -> 
 if __name__ == "__main__":
     import argparse
     import json
+    import sys
 
     parser = argparse.ArgumentParser(description="IoT Network Discovery Scanner")
     parser.add_argument(
@@ -521,17 +534,6 @@ if __name__ == "__main__":
                 json.dump(results, f, indent=2)
             print(f"Results saved to {args.output}")
 
-        # Print scan stats
-        stats = scanner.get_scan_stats()
-        if stats:
-            print(f"Scan command: {stats.get('command_line', 'N/A')}")
-
-    except NmapNotFoundError as e:
-        print(f"\nError: {e}")
-        print("\nPlease install Nmap:")
-        print("  Windows: Download from https://nmap.org/download.html")
-        print("  Make sure to add Nmap to your system PATH")
-        sys.exit(1)
     except NetworkScanError as e:
         print(f"\nScan Error: {e}")
         sys.exit(1)

@@ -110,3 +110,17 @@ FLASK_SECRET_KEY=      # for Flask-Session
 - WAL mode + parameterized queries + transactions with rollback in db_manager.py
 - Non-root Docker user on slim image
 - Rate limiting + lockout threshold in vuln checker to avoid bricking devices
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues on pminhas24/iot-security-scanner (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default label vocabulary — the five canonical roles used as-is. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.

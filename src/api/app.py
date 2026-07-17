@@ -240,7 +240,7 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                 total = len(devices)
 
                 if scan_type in ("quick", "full"):
-                    ps = PortScanner(scanner=nd.scanner)
+                    ps = PortScanner()
                     fp_engine = DeviceFingerprinter()
                     vc = VulnerabilityChecker(dry_run=dry_run)
 

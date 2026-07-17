@@ -50,6 +50,7 @@ class PortInfo:
     service: str = "unknown"
     product: str = ""
     version: str = ""
+    cpe: Optional[str] = None
     is_dangerous: bool = False
     danger_reason: str = ""
     severity: Severity = Severity.INFO
@@ -61,6 +62,7 @@ class PortInfo:
             "service": self.service,
             "product": self.product,
             "version": self.version,
+            "cpe": self.cpe,
             "is_dangerous": self.is_dangerous,
             "danger_reason": self.danger_reason,
             "severity": self.severity.value,

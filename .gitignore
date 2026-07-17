@@ -39,8 +39,20 @@ nul
 # Docker
 docker-compose.override.yml
 
+# Packaging (PyInstaller build output — Cycle 2)
+build/
+dist/
+
+# Runtime/cache data
+data/
+
 # AI tooling (don't expose workflow)
 .superpowers/
 docs/superpowers/
+.claude/
+.agents/
+skills-lock.json
+GOAL.md
+STATE.md
 
 CLAUDE.md

@@ -21,7 +21,6 @@ import time
 
 from scanner.network_discovery import (
     NetworkDiscovery,
-    NmapNotFoundError,
     NetworkScanError,
     setup_logging,
 )
@@ -200,7 +199,7 @@ def main() -> None:
         results: list[DeviceScanResult] = []
         if args.scan_ports and devices:
             print(f"\n[*] Scanning ports on {len(devices)} device(s)...")
-            port_scanner = PortScanner(scanner=nd.scanner)
+            port_scanner = PortScanner()
             custom_ports = None
             if args.ports:
                 custom_ports = [int(p.strip()) for p in args.ports.split(",")]
@@ -324,12 +323,6 @@ def main() -> None:
                 print(f"  High risk devices: {high}")
         print(f"{'=' * 60}\n")
 
-    except NmapNotFoundError as e:
-        print(f"\nError: {e}")
-        print("\nPlease install Nmap:")
-        print("  Windows: Download from https://nmap.org/download.html")
-        print("  Make sure to add Nmap to your system PATH")
-        sys.exit(1)
     except NetworkScanError as e:
         print(f"\nScan Error: {e}")
         sys.exit(1)
