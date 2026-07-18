@@ -17,7 +17,9 @@ import ipaddress
 import logging
 import socket
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
+
+from .tcp_probe import ProbeResult, probe as _tcp_probe
 
 # Configure module logger
 logger = logging.getLogger(__name__)
@@ -89,8 +91,12 @@ class NetworkDiscovery:
     Discovers active hosts via a stdlib TCP ping sweep and can scan
     individual devices for open ports via stdlib TCP connects.
 
+    The socket semantics live in tcp_probe.probe; this class holds only
+    the *policy* over its tri-state result (REFUSED means "host up" for
+    liveness but "port closed" for a port scan). The probe is injected so
+    tests exercise that policy against a fake at a real seam.
+
     Attributes:
-        timeout: Retained for backward compatibility (overall budget hint).
         connect_timeout: Per-connection timeout for TCP probes, in seconds.
     """
 
@@ -116,18 +122,19 @@ class NetworkDiscovery:
 
     def __init__(
         self,
-        timeout: int = 300,
         connect_timeout: float = 0.5,
+        probe: Callable[[str, int, float], ProbeResult] = _tcp_probe,
     ):
         """
         Initialize the NetworkDiscovery scanner.
 
         Args:
-            timeout: Retained for backward compatibility.
             connect_timeout: Per-connection TCP probe timeout in seconds.
+            probe: The TCP probe to use. Defaults to tcp_probe.probe;
+                tests inject a fake to script OPEN/CLOSED/REFUSED results.
         """
-        self.timeout = timeout
         self.connect_timeout = connect_timeout
+        self._probe = probe
 
     def get_local_ip(self) -> str:
         """
@@ -209,7 +216,6 @@ class NetworkDiscovery:
         self,
         ip_address: str,
         ports: Optional[list[int]] = None,
-        detect_os: bool = False,
     ) -> DiscoveredDevice:
         """
         Perform a TCP-connect port scan of a specific device.
@@ -217,8 +223,6 @@ class NetworkDiscovery:
         Args:
             ip_address: IP address of device to scan
             ports: List of ports to scan. If None, uses IOT_PORTS
-            detect_os: Accepted for backward compatibility. OS detection
-                needs raw packets/nmap and is not performed here.
 
         Returns:
             DiscoveredDevice with scan results
@@ -228,12 +232,6 @@ class NetworkDiscovery:
         """
         if ports is None:
             ports = self.IOT_PORTS
-
-        if detect_os:
-            logger.debug(
-                "OS detection requested but unsupported by the pure-Python "
-                "connect scanner; ignoring."
-            )
 
         logger.info(
             f"Scanning device {ip_address} on ports: "
@@ -315,29 +313,19 @@ class NetworkDiscovery:
         return open_ports
 
     def _is_host_alive(self, ip_address: str) -> bool:
-        """True if any probe port connects or is actively refused (RST)."""
+        """True if any probe port is OPEN or REFUSED (an RST still proves
+        the host answered, i.e. is up)."""
         for port in self.PING_PROBE_PORTS:
-            try:
-                with socket.create_connection(
-                    (ip_address, port), timeout=self.connect_timeout
-                ):
-                    return True
-            except ConnectionRefusedError:
-                # RST means the host is up but the port is closed.
+            result = self._probe(ip_address, port, self.connect_timeout)
+            if result in (ProbeResult.OPEN, ProbeResult.REFUSED):
                 return True
-            except (socket.timeout, TimeoutError, OSError):
-                continue
         return False
 
     def _is_port_open(self, ip_address: str, port: int) -> bool:
-        """True only if a TCP connect to the port succeeds."""
-        try:
-            with socket.create_connection(
-                (ip_address, port), timeout=self.connect_timeout
-            ):
-                return True
-        except (ConnectionRefusedError, socket.timeout, TimeoutError, OSError):
-            return False
+        """True only if the port is OPEN. For a port scan a REFUSED (RST)
+        means the port is closed — the opposite of the liveness policy."""
+        result = self._probe(ip_address, port, self.connect_timeout)
+        return result is ProbeResult.OPEN
 
     def _resolve_hostname(self, ip_address: str) -> str:
         """Best-effort reverse DNS lookup; empty string on failure."""

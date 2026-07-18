@@ -13,12 +13,12 @@ binary, no driver, and no elevation.
 """
 
 import logging
-import socket
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Callable, Optional
 
 from .models import PortInfo, PortScanResult, Severity
 from .network_discovery import SERVICE_NAMES
+from .tcp_probe import ProbeResult, probe as _tcp_probe
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,10 @@ class PortScanner:
     Scans IoT devices for open ports using stdlib TCP connects.
 
     Classifies ports as dangerous based on a built-in threat database.
+
+    Socket semantics live in tcp_probe.probe; a port is "open" only when
+    the probe returns OPEN (a REFUSED/RST means closed here). The probe is
+    injected so tests script results at a real seam.
 
     Attributes:
         DEFAULT_PORTS: Default list of IoT-relevant ports to scan.
@@ -71,18 +75,19 @@ class PortScanner:
 
     def __init__(
         self,
-        timeout: int = 300,
         connect_timeout: float = 0.5,
+        probe: Callable[[str, int, float], ProbeResult] = _tcp_probe,
     ):
         """
         Initialize the PortScanner.
 
         Args:
-            timeout: Retained for backward compatibility (overall budget hint).
             connect_timeout: Per-connection TCP probe timeout in seconds.
+            probe: The TCP probe to use. Defaults to tcp_probe.probe;
+                tests inject a fake to script OPEN/CLOSED/REFUSED results.
         """
-        self.timeout = timeout
         self.connect_timeout = connect_timeout
+        self._probe = probe
 
     def scan_device(
         self,
@@ -177,14 +182,10 @@ class PortScanner:
         return results
 
     def _is_port_open(self, ip_address: str, port: int) -> bool:
-        """True only if a TCP connect to the port succeeds."""
-        try:
-            with socket.create_connection(
-                (ip_address, port), timeout=self.connect_timeout
-            ):
-                return True
-        except (ConnectionRefusedError, socket.timeout, TimeoutError, OSError):
-            return False
+        """True only if the probe reports the port OPEN. A REFUSED (RST)
+        counts as closed for a port scan."""
+        result = self._probe(ip_address, port, self.connect_timeout)
+        return result is ProbeResult.OPEN
 
     def _classify_port(
         self,

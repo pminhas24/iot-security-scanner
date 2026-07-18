@@ -4,12 +4,13 @@ Tests for the pure-Python NetworkDiscovery (no nmap, no scapy).
 Host discovery is done via a stdlib TCP "ping" sweep — the sole path.
 Port detail comes from stdlib TCP-connect scans.
 
-None of these tests may open a real socket: the socket layer is patched
-and liveness is faked at the _is_host_alive seam. See GOAL.md (Cycle 1).
+None of these tests may open a real socket. The socket-layer mapping
+(connect/RST/timeout -> OPEN/REFUSED/CLOSED) lives in test_tcp_probe.py;
+here the liveness/openness *policy* is tested by injecting a fake probe
+at the NetworkDiscovery seam. See GOAL.md (Cycle 1).
 """
 
 import os
-import socket
 import sys
 import types
 
@@ -31,6 +32,7 @@ from scanner.network_discovery import (  # noqa: E402
     NetworkDiscovery,
     DiscoveredDevice,
 )
+from scanner.tcp_probe import ProbeResult  # noqa: E402
 
 
 def _make() -> NetworkDiscovery:
@@ -79,63 +81,43 @@ def test_discover_hosts_uses_tcp_ping_sweep(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Liveness / port probing seams (socket layer patched)
+# Liveness / port-open POLICY over the tri-state (fake probe injected)
+#
+# These assert the caller's interpretation of the probe result — the whole
+# reason the return is a tri-state. The socket-to-tri-state mapping itself
+# is tested once, in test_tcp_probe.py.
 # ---------------------------------------------------------------------------
 
-def test_is_host_alive_true_on_connect(monkeypatch):
-    class _Conn:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    monkeypatch.setattr(
-        nd_mod.socket, "create_connection",
-        lambda addr, timeout=None: _Conn(),
-    )
-    assert _make()._is_host_alive("192.168.1.5") is True
+def _fixed_probe(result: ProbeResult):
+    """A fake probe that returns `result` for every (ip, port)."""
+    return lambda ip, port, timeout: result
 
 
-def test_is_host_alive_true_on_refused(monkeypatch):
-    # A refused connection (RST) still proves the host is up.
-    def _refused(addr, timeout=None):
-        raise ConnectionRefusedError()
-
-    monkeypatch.setattr(nd_mod.socket, "create_connection", _refused)
-    assert _make()._is_host_alive("192.168.1.5") is True
+def test_host_alive_when_probe_open() -> None:
+    disco = NetworkDiscovery(probe=_fixed_probe(ProbeResult.OPEN))
+    assert disco._is_host_alive("192.168.1.5") is True
 
 
-def test_is_host_alive_false_on_timeout(monkeypatch):
-    def _timeout(addr, timeout=None):
-        raise socket.timeout()
-
-    monkeypatch.setattr(nd_mod.socket, "create_connection", _timeout)
-    assert _make()._is_host_alive("192.168.1.5") is False
+def test_host_alive_when_probe_refused() -> None:
+    # RST on a probe port still proves the host is up.
+    disco = NetworkDiscovery(probe=_fixed_probe(ProbeResult.REFUSED))
+    assert disco._is_host_alive("192.168.1.5") is True
 
 
-def test_is_port_open_true_only_on_connect(monkeypatch):
-    class _Conn:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    monkeypatch.setattr(
-        nd_mod.socket, "create_connection",
-        lambda addr, timeout=None: _Conn(),
-    )
-    assert _make()._is_port_open("192.168.1.5", 80) is True
+def test_host_not_alive_when_all_probes_closed() -> None:
+    disco = NetworkDiscovery(probe=_fixed_probe(ProbeResult.CLOSED))
+    assert disco._is_host_alive("192.168.1.5") is False
 
 
-def test_is_port_open_false_on_refused(monkeypatch):
-    # For port scanning (as opposed to liveness), refused means CLOSED.
-    def _refused(addr, timeout=None):
-        raise ConnectionRefusedError()
+def test_port_open_only_on_probe_open() -> None:
+    disco = NetworkDiscovery(probe=_fixed_probe(ProbeResult.OPEN))
+    assert disco._is_port_open("192.168.1.5", 80) is True
 
-    monkeypatch.setattr(nd_mod.socket, "create_connection", _refused)
-    assert _make()._is_port_open("192.168.1.5", 80) is False
+
+def test_port_closed_when_probe_refused() -> None:
+    # For a port scan (unlike liveness) a REFUSED means the port is closed.
+    disco = NetworkDiscovery(probe=_fixed_probe(ProbeResult.REFUSED))
+    assert disco._is_port_open("192.168.1.5", 80) is False
 
 
 # ---------------------------------------------------------------------------

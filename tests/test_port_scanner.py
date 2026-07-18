@@ -7,8 +7,9 @@ product/version are always empty and cpe is always None — the dangerous-
 port classification still runs off the port number and a static service-
 name table.
 
-The socket layer is patched and the open/closed decision is faked via the
-_is_port_open seam: no test opens a real connection. See GOAL.md (Cycle 1).
+No test opens a real connection: the open/closed decision is faked by
+injecting a fake probe at the PortScanner seam. The socket-to-tri-state
+mapping is tested once, in test_tcp_probe.py. See GOAL.md (Cycle 1).
 """
 
 import os
@@ -30,15 +31,15 @@ if 'scanner' not in sys.modules:
 from scanner import port_scanner as ps_mod  # noqa: E402
 from scanner.port_scanner import PortScanner  # noqa: E402
 from scanner.models import Severity  # noqa: E402
+from scanner.tcp_probe import ProbeResult  # noqa: E402
 
 
 def _scanner_with_open(open_ports: set) -> PortScanner:
-    """A PortScanner whose connect probe reports `open_ports` as open."""
-    scanner = PortScanner()
-    scanner._is_port_open = (  # type: ignore[method-assign]
-        lambda ip, port: port in open_ports
-    )
-    return scanner
+    """A PortScanner whose probe reports `open_ports` as OPEN, else CLOSED."""
+    def _fake_probe(ip: str, port: int, timeout: float) -> ProbeResult:
+        return ProbeResult.OPEN if port in open_ports else ProbeResult.CLOSED
+
+    return PortScanner(probe=_fake_probe)
 
 
 def test_module_does_not_import_nmap():
@@ -89,15 +90,14 @@ def test_safe_port_not_flagged():
     assert result.dangerous_ports == []
 
 
-def test_default_ports_used_when_none_given(monkeypatch):
+def test_default_ports_used_when_none_given():
     seen = []
 
-    def _probe(ip, port):
+    def _probe(ip: str, port: int, timeout: float) -> ProbeResult:
         seen.append(port)
-        return False
+        return ProbeResult.CLOSED
 
-    scanner = PortScanner()
-    scanner._is_port_open = _probe  # type: ignore[method-assign]
+    scanner = PortScanner(probe=_probe)
     scanner.scan_device("192.168.1.50")
     assert seen == PortScanner.DEFAULT_PORTS
 
@@ -110,34 +110,14 @@ def test_scan_devices_multiple():
     assert all(len(r.open_ports) == 1 for r in results)
 
 
-def test_is_port_open_true_on_connect(monkeypatch):
-    class _Conn:
-        def __enter__(self):
-            return self
+def test_port_open_only_on_probe_open() -> None:
+    # PortScanner's policy: a port is open only on a probe OPEN. This is
+    # the seam that replaced socket-patching; the socket-to-tri-state
+    # mapping (incl. REFUSED/timeout) is covered in test_tcp_probe.py.
+    open_scanner = _scanner_with_open({80})
+    assert open_scanner._is_port_open("192.168.1.5", 80) is True
 
-        def __exit__(self, *a):
-            return False
+    def _refused(ip: str, port: int, timeout: float) -> ProbeResult:
+        return ProbeResult.REFUSED
 
-    monkeypatch.setattr(
-        ps_mod.socket, "create_connection",
-        lambda addr, timeout=None: _Conn(),
-    )
-    assert PortScanner()._is_port_open("192.168.1.5", 80) is True
-
-
-def test_is_port_open_false_on_refused(monkeypatch):
-    def _refused(addr, timeout=None):
-        raise ConnectionRefusedError()
-
-    monkeypatch.setattr(ps_mod.socket, "create_connection", _refused)
-    assert PortScanner()._is_port_open("192.168.1.5", 80) is False
-
-
-def test_is_port_open_false_on_timeout(monkeypatch):
-    import socket as _socket
-
-    def _timeout(addr, timeout=None):
-        raise _socket.timeout()
-
-    monkeypatch.setattr(ps_mod.socket, "create_connection", _timeout)
-    assert PortScanner()._is_port_open("192.168.1.5", 80) is False
+    assert PortScanner(probe=_refused)._is_port_open("192.168.1.5", 80) is False
