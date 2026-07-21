@@ -333,9 +333,9 @@ def main() -> None:
 
 def _print_results(results: list[DeviceScanResult]) -> None:
     """Pretty-print scan results to stdout."""
-    print(f"\n{'─' * 60}")
+    print(f"\n{'-' * 60}")
     print(f"  SCAN RESULTS ({len(results)} devices)")
-    print(f"{'─' * 60}")
+    print(f"{'-' * 60}")
 
     for r in results:
         d = r.device
