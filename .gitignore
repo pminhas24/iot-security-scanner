@@ -43,6 +43,10 @@ docker-compose.override.yml
 build/
 dist/
 
+# Generated Sandbox smoke-test config -- contains this machine's absolute
+# paths, regenerate per machine via scripts/prepare_sandbox_smoke_test.ps1
+scripts/*.generated.wsb
+
 # Runtime/cache data
 data/
 
