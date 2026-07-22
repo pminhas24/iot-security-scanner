@@ -14,7 +14,7 @@ _SSH_RE = re.compile(
     r"SSH-[\d.]+-(?P<product>[A-Za-z][\w.]*?)_(?P<version>[\w.\-]+)"
 )
 _FTP_RE = re.compile(
-    r"^220[\s\-]+(?P<product>[A-Za-z][\w]*)\s+(?P<version>\d[\w.\-]*)",
+    r"^220[\s\-]+(?P<product>[A-Za-z][\w\-]*)\s+(?P<version>\d[\w.\-]*)",
     re.MULTILINE,
 )
 _HTTP_SERVER_RE = re.compile(

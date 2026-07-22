@@ -35,6 +35,10 @@ def test_identifies_ftp_banner() -> None:
     assert identify_service(21, b"220 ProFTPD 1.3.5 Server\r\n") == ("ProFTPD", "1.3.5")
 
 
+def test_identifies_hyphenated_ftp_product_name() -> None:
+    assert identify_service(21, b"220 Pure-FTPd 1.0.36 Server\r\n") == ("Pure-FTPd", "1.0.36")
+
+
 def test_identifies_generic_http_server_header() -> None:
     banner = b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0\r\nContent-Length: 0\r\n\r\n"
     assert identify_service(80, banner) == ("nginx", "1.18.0")
