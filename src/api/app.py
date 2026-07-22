@@ -203,6 +203,7 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                     f"Ignoring invalid custom_ports setting: {raw_ports!r}"
                 )
         dry_run = bool(saved.get("dry_run", False))
+        enable_cve_lookup = bool(saved.get("enable_cve_lookup", False))
 
         # Create the running scan row now so concurrent starts see it and
         # the SSE stream can report progress from the database immediately.
@@ -242,7 +243,13 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                 if scan_type in ("quick", "full"):
                     ps = PortScanner()
                     fp_engine = DeviceFingerprinter()
-                    vc = VulnerabilityChecker(dry_run=dry_run)
+                    vc_kwargs = {"dry_run": dry_run}
+                    if enable_cve_lookup:
+                        from scanner.cve_cache import CveCache
+                        # Reuse the worker's DB connection for the CVE cache so
+                        # repeated scans don't re-query NVD for the same service.
+                        vc_kwargs["cve_cache"] = CveCache(db)
+                    vc = VulnerabilityChecker(**vc_kwargs)
 
                     for i, device in enumerate(devices, 1):
                         db.update_scan_progress(

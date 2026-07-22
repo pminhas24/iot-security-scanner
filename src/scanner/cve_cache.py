@@ -1,0 +1,120 @@
+"""
+CVE Cache wrapper for the IoT Security Scanner.
+
+Wraps the pure lookup_cves() function with a DB-backed cache so repeated
+scans don't re-query NVD for the same service. The cache key mirrors how
+lookup_cves chooses its query path, so a hit corresponds exactly to what
+would otherwise be queried:
+
+- CPE present  -> key = the CPE string
+- CPE absent   -> key = "kw:<product>|<version>"
+
+A cached row is reused only while it is within the TTL (default 7 days);
+an absent or stale row is treated the same — a miss that triggers a fresh
+lookup and write-back. Cached results carry port=None; callers stamp the
+real port after retrieval.
+"""
+
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional
+
+from .cve_lookup import lookup_cves
+from .models import Severity, VulnerabilityDetail
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TTL_DAYS = 7
+
+
+class CveCache:
+    """DB-backed, TTL'd cache in front of lookup_cves()."""
+
+    def __init__(
+        self,
+        db,
+        ttl_days: int = DEFAULT_TTL_DAYS,
+        lookup_fn: Callable[..., list[VulnerabilityDetail]] = lookup_cves,
+    ):
+        """
+        Args:
+            db: A connected DatabaseManager (provides get_cached_cves /
+                upsert_cve_cache).
+            ttl_days: How long a cached result stays fresh.
+            lookup_fn: The NVD lookup function (injectable for testing).
+        """
+        self.db = db
+        self.ttl = timedelta(days=ttl_days)
+        self._lookup = lookup_fn
+
+    def get_or_lookup(
+        self, product: str, version: str, cpe: Optional[str]
+    ) -> list[VulnerabilityDetail]:
+        """
+        Return CVEs for a service, from cache when fresh, else from NVD.
+
+        Returns an empty list when there is nothing to query on (no CPE and
+        no product+version).
+        """
+        cache_key = self._cache_key(product, version, cpe)
+        if cache_key is None:
+            return []
+
+        cached = self.db.get_cached_cves(cache_key)
+        if cached and self._is_fresh(cached.get("queried_at")):
+            return self._deserialize(cached.get("results_json", "[]"))
+
+        results = self._lookup(product, version, cpe)
+        self.db.upsert_cve_cache(
+            cache_key=cache_key, cpe=cpe, product=product,
+            version=version, results_json=self._serialize(results),
+        )
+        return results
+
+    @staticmethod
+    def _cache_key(
+        product: str, version: str, cpe: Optional[str]
+    ) -> Optional[str]:
+        if cpe:
+            return cpe
+        if product and version:
+            return f"kw:{product}|{version}"
+        return None
+
+    def _is_fresh(self, queried_at: Optional[str]) -> bool:
+        if not queried_at:
+            return False
+        try:
+            ts = datetime.fromisoformat(queried_at)
+        except (ValueError, TypeError):
+            return False
+        # SQLite's datetime('now') default is naive UTC; treat it as such.
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) - ts < self.ttl
+
+    @staticmethod
+    def _serialize(results: list[VulnerabilityDetail]) -> str:
+        return json.dumps([v.to_dict() for v in results])
+
+    @staticmethod
+    def _deserialize(results_json: str) -> list[VulnerabilityDetail]:
+        try:
+            raw = json.loads(results_json)
+        except (ValueError, TypeError):
+            return []
+        restored: list[VulnerabilityDetail] = []
+        for item in raw:
+            try:
+                severity = Severity(item.get("severity", "info"))
+            except ValueError:
+                severity = Severity.INFO
+            restored.append(VulnerabilityDetail(
+                vuln_type=item.get("type", "cve_match"),
+                severity=severity,
+                details=item.get("details", ""),
+                remediation=item.get("remediation", ""),
+                port=item.get("port"),
+            ))
+        return restored

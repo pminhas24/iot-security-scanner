@@ -7,6 +7,7 @@ _DEFAULTS = {
     "scan_depth": "full",
     "custom_ports": "",
     "dry_run": False,
+    "enable_cve_lookup": False,
 }
 
 
