@@ -42,6 +42,14 @@ change this interface.
 import socket
 from enum import Enum
 
+# Ports whose services announce themselves unprompted on connect.
+PASSIVE_BANNER_PORTS = frozenset({21, 22, 23, 554, 9000})
+
+# Ports that need a nudge — a minimal HTTP/1.0 GET — before they'll reply.
+ACTIVE_PROBE_PORTS = frozenset({80, 443, 8080, 8443})
+
+_BANNER_READ_CAP = 2048
+
 
 class ProbeResult(Enum):
     """Outcome of a single TCP connect attempt. See module docstring."""
@@ -70,3 +78,31 @@ def probe(ip_address: str, port: int, timeout: float) -> ProbeResult:
         return ProbeResult.REFUSED
     except (socket.timeout, TimeoutError, OSError):
         return ProbeResult.CLOSED
+
+
+def read_banner(ip_address: str, port: int, timeout: float) -> bytes | None:
+    """
+    Read a service banner from a port already known to be OPEN (see module
+    docstring — this is not a widening of probe()'s tri-state).
+
+    Passive-banner ports (PASSIVE_BANNER_PORTS) are read immediately; ports
+    in ACTIVE_PROBE_PORTS are sent a minimal HTTP/1.0 GET first. Any other
+    port defaults to the passive-read path.
+
+    Args:
+        ip_address: Target host.
+        port: Target TCP port.
+        timeout: Per-connection timeout in seconds, shared by connect and read.
+
+    Returns:
+        Up to 2048 raw bytes, or None on timeout, empty response, or any
+        connection error — this function never raises.
+    """
+    try:
+        with socket.create_connection((ip_address, port), timeout=timeout) as conn:
+            if port in ACTIVE_PROBE_PORTS:
+                conn.sendall(f"GET / HTTP/1.0\r\nHost: {ip_address}\r\n\r\n".encode())
+            data = conn.recv(_BANNER_READ_CAP)
+    except (socket.timeout, TimeoutError, OSError):
+        return None
+    return data or None

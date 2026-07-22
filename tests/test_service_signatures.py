@@ -1,0 +1,52 @@
+"""
+Tests for service_signatures.identify_service — parsing raw banner bytes
+into a (product, version) pair.
+
+Pure function: static byte fixtures only, no network, no mocking. Distinct
+from signatures.py, which classifies device type rather than service
+version.
+"""
+
+import os
+import sys
+import types
+
+REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
+SRC = os.path.join(REPO_ROOT, 'src')
+sys.path.insert(0, SRC)
+
+# Register a lightweight 'scanner' package stub before importing
+# service_signatures so we skip scanner/__init__.py, which eagerly imports
+# vulnerability_checker (paramiko/requests) that this pure module does not
+# need.
+if 'scanner' not in sys.modules:
+    _pkg = types.ModuleType('scanner')
+    _pkg.__path__ = [os.path.join(SRC, 'scanner')]
+    sys.modules['scanner'] = _pkg
+
+from scanner.service_signatures import identify_service  # noqa: E402
+
+
+def test_identifies_ssh_banner() -> None:
+    assert identify_service(22, b"SSH-2.0-OpenSSH_8.9p1\r\n") == ("OpenSSH", "8.9p1")
+
+
+def test_identifies_ftp_banner() -> None:
+    assert identify_service(21, b"220 ProFTPD 1.3.5 Server\r\n") == ("ProFTPD", "1.3.5")
+
+
+def test_identifies_generic_http_server_header() -> None:
+    banner = b"HTTP/1.1 200 OK\r\nServer: nginx/1.18.0\r\nContent-Length: 0\r\n\r\n"
+    assert identify_service(80, banner) == ("nginx", "1.18.0")
+
+
+def test_unmatched_banner_returns_none() -> None:
+    assert identify_service(80, b"garbage data with no known pattern") is None
+
+
+def test_empty_banner_returns_none() -> None:
+    assert identify_service(80, b"") is None
+
+
+def test_malformed_bytes_do_not_raise() -> None:
+    assert identify_service(22, b"\xff\xfe\x00\x9f garbage") is None
