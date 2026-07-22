@@ -6,10 +6,16 @@ Scans devices for open ports using a pure-Python stdlib TCP-connect scan
 severity levels.
 
 A connect scan can only tell whether a port is open — it has no service
-version detection. So product/version are always empty and cpe is always
-None; danger classification runs off the port number and a static
-service-name table. This is the deliberate trade for needing no bundled
-binary, no driver, and no elevation.
+version detection of its own. By default product/version are empty and
+cpe is always None; danger classification runs off the port number and a
+static service-name table. This is the deliberate trade for needing no
+bundled binary, no driver, and no elevation.
+
+Opt-in fingerprinting (``fingerprint=True``, off by default, mirroring the
+"CVE lookup is opt-in" pattern) layers tcp_probe.read_banner +
+service_signatures.identify_service on top to populate product/version
+for OPEN ports where a banner is recognized. cpe stays None regardless —
+no CPE construction happens here.
 """
 
 import logging
@@ -18,7 +24,8 @@ from typing import Callable, Optional
 
 from .models import PortInfo, PortScanResult, Severity
 from .network_discovery import SERVICE_NAMES
-from .tcp_probe import ProbeResult, probe as _tcp_probe
+from .service_signatures import identify_service as _identify_service
+from .tcp_probe import ProbeResult, probe as _tcp_probe, read_banner as _read_banner
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +84,9 @@ class PortScanner:
         self,
         connect_timeout: float = 0.5,
         probe: Callable[[str, int, float], ProbeResult] = _tcp_probe,
+        fingerprint: bool = False,
+        read_banner: Callable[[str, int, float], Optional[bytes]] = _read_banner,
+        identify_service: Callable[[int, bytes], Optional[tuple[str, str]]] = _identify_service,
     ):
         """
         Initialize the PortScanner.
@@ -85,9 +95,19 @@ class PortScanner:
             connect_timeout: Per-connection TCP probe timeout in seconds.
             probe: The TCP probe to use. Defaults to tcp_probe.probe;
                 tests inject a fake to script OPEN/CLOSED/REFUSED results.
+            fingerprint: Opt-in service fingerprinting. Disabled by default,
+                matching the "CVE lookup is opt-in" pattern — when off, scan
+                behavior and output are unchanged from a plain connect scan.
+            read_banner: Banner reader for fingerprinting. Defaults to
+                tcp_probe.read_banner; tests inject a fake.
+            identify_service: Banner parser for fingerprinting. Defaults to
+                service_signatures.identify_service; tests inject a fake.
         """
         self.connect_timeout = connect_timeout
         self._probe = probe
+        self.fingerprint = fingerprint
+        self._read_banner = read_banner
+        self._identify_service = identify_service
 
     def scan_device(
         self,
@@ -126,11 +146,14 @@ class PortScanner:
         for port in ports:
             if not self._is_port_open(ip_address, port):
                 continue
+            product, version = "", ""
+            if self.fingerprint:
+                product, version = self._fingerprint_port(ip_address, port)
             port_info = self._classify_port(
                 port=port,
                 service=SERVICE_NAMES.get(port, "unknown"),
-                product="",
-                version="",
+                product=product,
+                version=version,
                 cpe=None,
             )
             open_ports.append(port_info)
@@ -186,6 +209,21 @@ class PortScanner:
         counts as closed for a port scan."""
         result = self._probe(ip_address, port, self.connect_timeout)
         return result is ProbeResult.OPEN
+
+    def _fingerprint_port(self, ip_address: str, port: int) -> tuple[str, str]:
+        """
+        Best-effort (product, version) for an already-OPEN port.
+
+        Returns ("", "") on no banner or an unrecognized banner — this is
+        opt-in enrichment, never a reason to fail the scan.
+        """
+        banner = self._read_banner(ip_address, port, self.connect_timeout)
+        if banner is None:
+            return "", ""
+        match = self._identify_service(port, banner)
+        if match is None:
+            return "", ""
+        return match
 
     def _classify_port(
         self,
