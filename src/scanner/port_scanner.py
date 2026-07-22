@@ -118,8 +118,9 @@ class PortScanner:
         Scan a single device for open ports via TCP connect.
 
         A port is reported open only when a TCP connect succeeds. There is
-        no service version detection, so PortInfo.product/version are empty
-        and cpe is None.
+        no service version detection by default, so PortInfo.product/version
+        are empty (populated only when self.fingerprint is enabled) and
+        cpe is always None.
 
         Args:
             ip_address: Target IP address to scan.

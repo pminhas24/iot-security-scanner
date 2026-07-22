@@ -126,10 +126,10 @@ def test_port_open_only_on_probe_open() -> None:
 # --- opt-in fingerprinting ---------------------------------------------------
 
 
-def test_fingerprint_disabled_by_default_skips_read_banner():
+def test_fingerprint_disabled_by_default_skips_read_banner() -> None:
     calls = []
 
-    def _read_banner(ip: str, port: int, timeout: float):
+    def _read_banner(ip: str, port: int, timeout: float) -> bytes:
         calls.append(port)
         return b"SSH-2.0-OpenSSH_8.9p1\r\n"
 
@@ -145,11 +145,11 @@ def test_fingerprint_disabled_by_default_skips_read_banner():
     assert port.cpe is None
 
 
-def test_fingerprint_enabled_populates_product_and_version():
+def test_fingerprint_enabled_populates_product_and_version() -> None:
     def _read_banner(ip: str, port: int, timeout: float) -> bytes:
         return b"SSH-2.0-OpenSSH_8.9p1\r\n"
 
-    def _identify_service(port: int, banner: bytes):
+    def _identify_service(port: int, banner: bytes) -> tuple[str, str]:
         assert banner == b"SSH-2.0-OpenSSH_8.9p1\r\n"
         return ("OpenSSH", "8.9p1")
 
@@ -166,7 +166,7 @@ def test_fingerprint_enabled_populates_product_and_version():
     assert port.cpe is None
 
 
-def test_fingerprint_enabled_unrecognized_banner_leaves_product_version_empty():
+def test_fingerprint_enabled_unrecognized_banner_leaves_product_version_empty() -> None:
     scanner = PortScanner(
         probe=_scanner_with_open({22})._probe,
         fingerprint=True,
@@ -180,10 +180,10 @@ def test_fingerprint_enabled_unrecognized_banner_leaves_product_version_empty():
     assert port.cpe is None
 
 
-def test_fingerprint_enabled_no_banner_leaves_product_version_empty():
+def test_fingerprint_enabled_no_banner_leaves_product_version_empty() -> None:
     calls = []
 
-    def _identify_service(port: int, banner: bytes):
+    def _identify_service(port: int, banner: bytes) -> tuple[str, str]:
         calls.append((port, banner))
         return ("should", "not-be-called")
 
@@ -200,7 +200,7 @@ def test_fingerprint_enabled_no_banner_leaves_product_version_empty():
     assert port.version == ""
 
 
-def test_fingerprint_enabled_non_default_port_completes_without_crash():
+def test_fingerprint_enabled_non_default_port_completes_without_crash() -> None:
     scanner = PortScanner(
         probe=_scanner_with_open({12345})._probe,
         fingerprint=True,
@@ -215,7 +215,7 @@ def test_fingerprint_enabled_non_default_port_completes_without_crash():
     assert port.cpe is None
 
 
-def test_fingerprint_default_off_matches_existing_behavior_regression():
+def test_fingerprint_default_off_matches_existing_behavior_regression() -> None:
     # Same scan, with and without the fingerprint kwarg touched, must be
     # identical — fingerprinting off is the untouched status quo.
     baseline = _scanner_with_open({22, 80}).scan_device("192.168.1.50", ports=[22, 80])
