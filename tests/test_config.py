@@ -1,8 +1,3 @@
-import os
-import sys
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
-
 
 def test_load_returns_defaults_when_no_file(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))

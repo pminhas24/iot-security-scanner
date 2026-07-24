@@ -21,7 +21,6 @@ import pytest
 
 REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(REPO_ROOT, 'src')
-sys.path.insert(0, SRC)
 
 # vulnerability_checker imports paramiko at module load for SSH credential
 # testing, which this test doesn't exercise; stub it like the other

@@ -17,7 +17,6 @@ import types
 
 REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(REPO_ROOT, 'src')
-sys.path.insert(0, SRC)
 
 # Stub paramiko (import-time dependency of the checker we don't exercise).
 sys.modules.setdefault('paramiko', types.ModuleType('paramiko'))

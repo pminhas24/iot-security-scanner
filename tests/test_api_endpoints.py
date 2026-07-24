@@ -4,7 +4,6 @@ import types
 import pytest
 
 _SRC = os.path.join(os.path.dirname(__file__), '..', 'src')
-sys.path.insert(0, _SRC)
 
 # Lightweight 'scanner' package stub so importing database.db_manager (which
 # imports scanner.models) doesn't pull in the whole scanner runtime

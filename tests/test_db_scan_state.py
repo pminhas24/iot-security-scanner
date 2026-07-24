@@ -18,7 +18,6 @@ import types
 
 REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(REPO_ROOT, 'src')
-sys.path.insert(0, SRC)
 
 if 'scanner' not in sys.modules:
     _pkg = types.ModuleType('scanner')
