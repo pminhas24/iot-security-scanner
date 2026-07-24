@@ -15,8 +15,8 @@ IoT Security Scanner performs end-to-end security assessment of network-connecte
 ## Features
 
 - **Host Discovery** — Ping-sweep any subnet with auto-detected network CIDR
-- **Port Scanning** — Service version detection with SYN/TCP fallback; flags dangerous protocols
-- **Device Fingerprinting** — Five-layer classification (hostname patterns, MAC vendor, HTTP headers, UPnP/SSDP, port profiles) covering 13 device types and 120+ vendor signatures
+- **Port Scanning** — TCP-connect port scan with optional banner-based service/version fingerprinting; flags dangerous protocols
+- **Device Fingerprinting** — Layered classification (hostname patterns, HTTP headers, UPnP/SSDP, port profiles) covering 13 device types and 120+ vendor signatures; a MAC-vendor lookup layer also exists in code but never fires, since host discovery no longer learns MAC addresses
 - **Vulnerability Detection** — Default credential testing (SSH, Telnet, HTTP Basic Auth) with rate limiting and dry-run safety mode
 - **Risk Scoring** — 0–100 composite score per device with CRITICAL / HIGH / MEDIUM / LOW levels
 - **Database Persistence** — SQLite (zero-config) backend with full scan history
@@ -27,7 +27,7 @@ IoT Security Scanner performs end-to-end security assessment of network-connecte
 
 ## Tech Stack
 
-| Network Scanning | `python-nmap` 0.7.1 |
+| Network Scanning | Python stdlib `socket` (TCP connect scan — no nmap, no scapy) |
 | SSH Auth Testing | `paramiko` |
 | HTTP Probing | `requests` |
 | Web Framework | `Flask`, `Werkzeug` |
@@ -40,14 +40,16 @@ IoT Security Scanner performs end-to-end security assessment of network-connecte
 
 ```
 Phase 1: Network Discovery
-  └─ Nmap ping scan (-sn) → active hosts, MACs, hostnames, vendors
+  └─ Stdlib TCP ping sweep → active hosts, hostnames (reverse DNS)
+     (no MACs or vendors — that needed the ARP sweep, dropped so discovery runs unprivileged)
 
 Phase 2: Port Scanning
-  └─ SYN scan (-sS) with TCP fallback → open ports, service versions, dangerous port flags
+  └─ Stdlib TCP-connect scan → open ports, dangerous port flags
+     (service/version only when opt-in --fingerprint reads a banner off an open port)
 
 Phase 3: Device Fingerprinting
-  └─ Hostname regex → MAC vendor table → HTTP Server header + HTML title
-     → UPnP/SSDP M-SEARCH → port-profile heuristic → device type + confidence
+  └─ Hostname regex → (MAC vendor table — dormant, no MAC is ever populated) → HTTP Server
+     header + HTML title → UPnP/SSDP M-SEARCH → port-profile heuristic → device type + confidence
 
 Phase 4: Vulnerability Detection
   └─ Default credential tests (SSH / Telnet / HTTP Basic Auth)
@@ -55,7 +57,7 @@ Phase 4: Vulnerability Detection
   └─ Risk score accumulation (CRITICAL +25, HIGH +15, MEDIUM +8, LOW +3)
 
 Phase 5: Database Storage
-  └─ Writes scan metadata, devices, ports, and vulnerabilities to SQLite or PostgreSQL
+  └─ Writes scan metadata, devices, ports, and vulnerabilities to SQLite
 
 Phase 6: Web Dashboard
   └─ Flask serves live risk summary, filterable device table, and REST API
@@ -98,16 +100,13 @@ The scanner operates primarily in **active mode**, where it directly probes targ
 
 | Technique | Mode | Details |
 |---|---|---|
-| ICMP ping sweep | Active | Nmap `-sn` sends ICMP echo to enumerate live hosts |
-| SYN port scan | Active | Nmap `-sS` sends TCP SYN packets; requires elevated privileges |
-| TCP connect scan | Active | Fallback when SYN scan is unavailable; completes full TCP handshake |
-| Service version detection | Active | Nmap `-sV` probes open ports to identify software and version |
+| TCP ping sweep | Active | Stdlib `socket` connect/RST probes against a handful of common ports enumerate live hosts — no ICMP, no elevated privileges |
+| TCP connect scan | Active | Stdlib `socket` full TCP handshake per port; the only port-scan technique (no SYN scan) |
+| Banner-based service/version fingerprinting | Active | Opt-in (`--fingerprint`); reads bytes from an already-open TCP connection and parses product/version from the banner |
 | HTTP banner grabbing | Active | `requests` fetches `Server` header and page `<title>` from web ports |
 | UPnP/SSDP enumeration | Active | Sends multicast M-SEARCH; parses returned device description XML |
 | Default credential testing | Active | Paramiko (SSH), raw sockets (Telnet), `requests` (HTTP Basic Auth) |
 | Passive ARP monitoring | — | Not implemented; listed as a future improvement |
-
-Nmap scans use the `-T4` timing template (aggressive), which reduces scan time versus the default `-T3` while remaining within acceptable thresholds for local network use.
 
 ---
 
@@ -160,8 +159,7 @@ python cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 
 ## Performance and Concurrency
 
-- **Nmap `-T4` timing** is applied to all port scans, using aggressive probe timing to reduce scan duration on local /24 networks versus the default `-T3`.
-- **SYN scan (`-sS`)** is attempted first as it is faster than a full TCP connect scan; it falls back to `-sT` automatically if root/admin privileges are unavailable.
+- **TCP connect scan** is the only port-scan technique — no SYN scan, no elevated privileges required. Per-connection timeout is configurable (default 0.5s).
 - **Per-device port scans** are executed sequentially in the CLI pipeline. No thread pool is used for the scanning phases; parallelism was traded for simplicity and to avoid overwhelming constrained IoT devices.
 - **Web dashboard scan triggers** dispatch scans as a **daemon background thread**, returning an immediate HTTP 202 response. A status flag prevents concurrent overlapping scans.
 - **Credential testing** is deliberately rate-limited (2-second delay between attempts, 5-attempt cap per service, 3-consecutive-failure lockout) to protect target devices from accidental denial of service.
@@ -183,7 +181,7 @@ python cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 
 ## Installation
 
-**Prerequisites:** Python 3.8+, Nmap installed and on PATH, root/administrator privileges for SYN scanning.
+**Prerequisites:** Python 3.11+. No Nmap and no elevated privileges required — scanning is pure-Python `socket` calls.
 
 ```bash
 # Clone the repository
@@ -266,8 +264,8 @@ python cli.py --web --web-port 8080
 {
   "ip_address": "192.168.1.145",
   "hostname": "nest-cam-living",
-  "mac_address": "18:B4:30:xx:xx:xx",
-  "vendor": "Nest Labs",
+  "mac_address": "",
+  "vendor": "",
   "state": "up",
   "port_scan": {
     "open_ports": [
@@ -339,9 +337,9 @@ Router, Camera, Printer, Smart Speaker, Smart Display, Smart Home Hub, Smart App
 IoT-Scanner/
 ├── src/
 │   ├── scanner/
-│   │   ├── network_discovery.py      # Phase 1: Nmap ping scan, host enumeration
+│   │   ├── network_discovery.py      # Phase 1: stdlib TCP ping sweep, host enumeration
 │   │   ├── port_scanner.py           # Phase 2: Service detection, dangerous port classification
-│   │   ├── device_fingerprinting.py  # Phase 3: Five-layer device classification
+│   │   ├── device_fingerprinting.py  # Phase 3: layered device classification (MAC-vendor layer dormant)
 │   │   ├── vulnerability_checker.py  # Phase 4: Credential tests, risk scoring
 │   │   ├── models.py                 # Dataclasses: DiscoveredDevice, VulnerabilityReport, etc.
 │   │   └── signatures.py             # Vendor/hostname signature database (120+ entries)
@@ -372,7 +370,7 @@ IoT-Scanner/
 | Context-Aware Severity | Severity downgraded when a port is expected for the identified device type |
 | Banner Grabbing | HTTP `Server` headers and page titles extracted for fingerprinting |
 | UPnP Enumeration | M-SEARCH broadcasts and device description XML parsing |
-| Service Version Detection | Nmap `-sV` identifies software products and versions |
+| Service Version Detection | Opt-in banner-based fingerprinting (`--fingerprint`) identifies software products and versions from open-port responses |
 | Risk Scoring | 0–100 per-device composite score drives prioritized remediation output |
 | Scan History | Full historical records queryable by IP, severity, or date range |
 
@@ -380,7 +378,7 @@ IoT-Scanner/
 
 ## Limitations
 
-- Requires Nmap installed and on PATH; SYN scanning requires root/administrator privileges
+- No MAC address or vendor detection — host discovery uses a TCP sweep, not ARP, so those fields are always empty
 - Subnet detection assumes a /24 mask; non-standard CIDRs require manual `-r` input
 - Default credential list covers common IoT defaults only — not a full brute-force tool
 - No active CVE database integration; vulnerability detection is rule-based, not CVE-matched
