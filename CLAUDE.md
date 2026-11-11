@@ -56,8 +56,9 @@ iot-security-scanner/
 
 ## Build & Run Commands
 ```bash
-# Install dependencies (system Python, not venv — venv missing pytest)
+# Install dependencies, then the project itself (tests import it as a package)
 pip install -r requirements.txt
+pip install -e .
 
 # Run with demo data (dev)
 python dev_run.py
