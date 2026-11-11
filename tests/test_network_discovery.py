@@ -174,3 +174,68 @@ def test_quick_scan_discovers_then_scans_ports(monkeypatch):
     devices = _make().quick_scan("192.168.1.16/29")
     assert [d.ip_address for d in devices] == ["192.168.1.20"]
     assert [p["port"] for p in devices[0].open_ports] == [80]
+
+
+# ---------------------------------------------------------------------------
+# Sweep progress callback (#23)
+# ---------------------------------------------------------------------------
+
+def test_discover_hosts_reports_progress_for_every_address(monkeypatch):
+    monkeypatch.setattr(NetworkDiscovery, "_resolve_hostname", lambda self, ip: "")
+    alive = {"192.168.1.18", "192.168.1.21"}
+    monkeypatch.setattr(
+        NetworkDiscovery, "_is_host_alive", lambda self, ip: ip in alive,
+    )
+    seen = []
+
+    devices = _make().discover_hosts(
+        "192.168.1.16/29",
+        progress=lambda done, total, found, ip: seen.append((done, total, found)),
+    )
+
+    # .16/29 has six usable hosts (.17-.22): one call per address, in
+    # order, with a running count of devices found so far.
+    assert seen == [
+        (1, 6, 0), (2, 6, 1), (3, 6, 1), (4, 6, 1), (5, 6, 2), (6, 6, 2),
+    ]
+    assert [d.ip_address for d in devices] == ["192.168.1.18", "192.168.1.21"]
+
+
+def test_discover_hosts_without_progress_is_unchanged(monkeypatch):
+    monkeypatch.setattr(NetworkDiscovery, "_resolve_hostname", lambda self, ip: "")
+    monkeypatch.setattr(
+        NetworkDiscovery, "_is_host_alive",
+        lambda self, ip: ip == "192.168.1.20",
+    )
+
+    devices = _make().discover_hosts("192.168.1.16/29")
+
+    assert [d.ip_address for d in devices] == ["192.168.1.20"]
+
+
+def test_a_failing_progress_callback_does_not_break_the_sweep(monkeypatch):
+    monkeypatch.setattr(NetworkDiscovery, "_resolve_hostname", lambda self, ip: "")
+    monkeypatch.setattr(
+        NetworkDiscovery, "_is_host_alive",
+        lambda self, ip: ip == "192.168.1.20",
+    )
+
+    def broken(done, total, found, ip):
+        raise RuntimeError("display went away")
+
+    devices = _make().discover_hosts("192.168.1.16/29", progress=broken)
+
+    assert [d.ip_address for d in devices] == ["192.168.1.20"]
+
+
+def test_quick_scan_passes_progress_through(monkeypatch):
+    monkeypatch.setattr(NetworkDiscovery, "_resolve_hostname", lambda self, ip: "")
+    monkeypatch.setattr(NetworkDiscovery, "_is_host_alive", lambda self, ip: False)
+    seen = []
+
+    _make().quick_scan(
+        "192.168.1.16/30",
+        progress=lambda done, total, found, ip: seen.append((done, total)),
+    )
+
+    assert seen == [(1, 2), (2, 2)]
