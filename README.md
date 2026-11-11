@@ -202,7 +202,28 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 
 ---
 
+## Download and Run (Windows, no Python needed)
+
+A standalone `iot-scanner.exe` is published on the [Releases page](https://github.com/pminhas24/iot-security-scanner/releases). It is the scan-only command-line tool: everything in [Usage](#usage) except the web dashboard (`--web`) and the PostgreSQL option.
+
+1. Download `iot-scanner.exe` and `iot-scanner.exe.sha256` from the latest release.
+2. Verify the download in PowerShell — the two hashes must match:
+   ```powershell
+   Get-FileHash .\iot-scanner.exe -Algorithm SHA256
+   Get-Content .\iot-scanner.exe.sha256
+   ```
+3. Run it from PowerShell or Command Prompt, using the same flags as `python src/cli.py`:
+   ```powershell
+   .\iot-scanner.exe -r 192.168.1.0/24 -p --fingerprint --vuln-check --dry-run -o results.json
+   ```
+
+The exe is unsigned, so Windows SmartScreen may show "Windows protected your PC" on first run: click **More info**, then **Run anyway**. The release notes list the known limitations.
+
+---
+
 ## Installation
+
+To run from source instead:
 
 **Prerequisites:** Python 3.11+. No Nmap and no elevated privileges required — scanning is pure-Python `socket` calls.
 
