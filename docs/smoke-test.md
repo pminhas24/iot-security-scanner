@@ -65,3 +65,24 @@ from an elevated prompt) -- enabling it requires admin rights and a reboot.
 Until it's enabled, step 1's fast proxy is the only automated check
 available; treat #5 as unverified for its primary acceptance criterion
 until an actual Sandbox run has produced a `PASS` in `RESULT.txt`.
+
+## 3. CVE lookup helper (`scripts\cve_smoke_banner.ps1`)
+
+The first two legs are dry runs, so neither touches the CVE lookup. This
+helper covers it without needing a real out-of-date device: it listens on
+127.0.0.1 only and answers every connection with `Server: Apache/2.4.49`.
+The scanner fingerprints that as Apache 2.4.49, queries the live NVD API
+over HTTPS, and should report CVE-2021-41773. Apache 2.4.49 is used because
+NVD lists it by exact version, which is what the scanner matches on.
+
+```powershell
+# window 1
+powershell -ExecutionPolicy Bypass -File scripts\cve_smoke_banner.ps1
+# window 2
+dist\iot-scanner.exe -t 127.0.0.1 -p --ports 8022 --vuln-check
+```
+
+Port 8022 is not a credential-test port, so no logins are attempted. This
+is the only check of the frozen exe's certificate-verified HTTPS, and it is
+run by hand; it needs internet access. See step 4.5 of `SMOKE_TEST.md` for the
+expected output and how to read a "lookup unavailable" result.

@@ -19,6 +19,10 @@ needed, and it does not need administrator rights.
 - **Check for default passwords** on SSH, Telnet and web logins. It tries at
   most 5 passwords per service, waits between attempts and stops after 3
   failures in a row, to reduce the risk of locking an account.
+- **Check for known vulnerabilities (CVEs).** It reads what software and version
+  each open port announces (SSH, FTP and plain-HTTP web servers) and looks it up
+  in the public NVD vulnerability database. See
+  [Known-vulnerability check](#known-vulnerability-cve-check).
 - **Score each device** from 0 to 100 and label it low, medium, high or critical.
 - **Save results** to a JSON file or a local SQLite database.
 
@@ -46,7 +50,11 @@ README.
 .\iot-scanner.exe -r 192.168.1.0/24 -p --fingerprint --vuln-check --dry-run -o results.json
 
 # Full check for real: attempts default-password logins on your devices
+# and looks up known vulnerabilities (needs internet access)
 .\iot-scanner.exe -r 192.168.1.0/24 -p --fingerprint --vuln-check -o results.json
+
+# The same, but without the known-vulnerability lookup (nothing leaves your network)
+.\iot-scanner.exe -r 192.168.1.0/24 -p --fingerprint --vuln-check --no-cve-lookup
 
 # One device only
 .\iot-scanner.exe -t 192.168.1.1 -p --vuln-check --dry-run
@@ -55,10 +63,57 @@ README.
 Replace `192.168.1.0/24` with your own network range. Run
 `.\iot-scanner.exe --help` for every option.
 
-The first start takes a few seconds while the exe unpacks itself. A scan of a
-whole home network (a /24 range, 254 addresses) is slow: every address is tried
-in turn, so expect 10 minutes or more before results appear. Leave it running.
-Scanning a single device with `-t` takes seconds.
+### How long it takes
+
+The first start takes a few seconds while the exe unpacks itself.
+
+A scan of a whole home network (a /24 range, 254 addresses) is slow, because
+every address is tried in turn:
+
+- **Finding devices: about 10 minutes.** The scanner prints progress as it goes,
+  for example `64/254 addresses checked, 3 device(s) found`, and names each
+  device as soon as it finds it.
+- **Checking the devices it found: a few more minutes.** Port scans, password
+  tests and the known-vulnerability lookup each take a few seconds per device.
+  The lookup adds about 6 seconds for each different piece of software found.
+- **In total, expect roughly 10 to 20 minutes.** Leave it running.
+
+Scanning a single device with `-t` takes well under a minute. These times are
+worked out from the scanner's timeouts, not measured on your network.
+
+### Known-vulnerability (CVE) check
+
+When you run `-p --vuln-check` (and not `--dry-run`), the scanner looks up each
+piece of software it identifies in the public
+[NVD](https://nvd.nist.gov/) vulnerability database.
+
+**What leaves your network:** only the product name and version of each
+identified service, for example `OpenSSH 8.9p1`, sent to
+`services.nvd.nist.gov`. No addresses or device names. Add `--no-cve-lookup`
+to switch it off.
+
+**Reading the result.** Each device shows a `CVE check:` line, and the same
+text is saved as `cve_check` in the JSON file. Read it before trusting an empty
+list: it tells you whether the device was actually looked up. Even a lookup
+that finds nothing is not a clean bill of health (see
+[Known limitations](#known-limitations)):
+
+| The line says | It means |
+|---|---|
+| `... checked, M CVE(s) found` | Known vulnerabilities were found. They are listed under the device as `cve_match`. |
+| `... checked, no known CVEs found` | The lookup worked and the database listed nothing under those exact version numbers. This is the usual result, even for old software, and does **not** mean the device is safe. |
+| `INCOMPLETE - lookup unavailable ...` | The database could not be reached or was too busy. Those services were **not** checked. Run the scan again later. |
+| `no service version identified ...` | The scanner could not tell what software the device runs, so there was nothing to look up. **Not** checked. |
+| `skipped (...)` | You ran with `--dry-run` or `--no-cve-lookup`. |
+| `not run - no port scan (add -p)` | You used `--vuln-check` without `-p`. Add `-p`. |
+
+If the lookup was unavailable, the device also shows a line beginning
+`[INFO] cve_lookup_unavailable`, and the summary at the end says
+`CVE lookup unavailable: N device(s)`. A low risk score on such a device is not
+a pass.
+
+A CVE match means "check this device", not proof it is vulnerable: some
+systems fix problems without changing their version number.
 
 ### Windows SmartScreen
 
@@ -109,13 +164,17 @@ again.
   ports 80, 443, 22, 23 or 445. A device with all of those filtered will not
   appear.
 - **No web dashboard in the exe** (see above).
-- **No CVE lookup in the exe.** The NVD CVE lookup is part of the dashboard only.
-  It is also not producing findings in this release, because the scanner does
-  not yet detect service versions for it to match
-  ([#13](https://github.com/pminhas24/iot-security-scanner/issues/13)).
-  Findings in this release come from the default-password and risky-port checks.
-- **No service version detection.** Open ports are named from a fixed port table;
-  the product and version fields are empty.
+- **The known-vulnerability check is partial.** It only covers software that
+  announces its name and version: SSH, FTP and plain-HTTP web servers. Anything
+  behind encryption (ports 443 and 8443) is not identified and not checked. It
+  matches exact version numbers only, so it misses vulnerabilities recorded as a
+  range of versions, which is most of them: expect "no known CVEs found" for
+  most devices, including ones running old software. "No known CVEs found"
+  does not mean a device is safe.
+- **The known-vulnerability check needs internet access.** Without it, devices
+  are marked `CVE lookup unavailable` rather than clean.
+- **Scans are slow.** About 10 minutes to find the devices on a /24 network (see
+  [How long it takes](#how-long-it-takes)).
 - **Subnet auto-detection assumes a /24 network.** Pass `-r` for anything else.
 - **SQLite only.** The `--db-type postgresql` option is not supported in the exe.
 - **Windows only.** There is no macOS or Linux build.

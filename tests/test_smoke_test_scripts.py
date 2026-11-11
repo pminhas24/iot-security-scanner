@@ -56,3 +56,28 @@ def test_sandbox_logon_script_checks_no_python_and_vuln_report() -> None:
     assert 'where python' in text
     assert 'vulnerability_report' in text
     assert 'PASS' in text
+
+
+def test_cve_banner_helper_is_loopback_only_and_ascii() -> None:
+    text = _read('cve_smoke_banner.ps1')
+    # Must never listen on the network: it imitates a vulnerable service.
+    assert '[System.Net.IPAddress]::Loopback' in text
+    assert 'IPAddress]::Any' not in text
+    # The banner the checklist's expected output depends on.
+    assert 'Server: Apache/2.4.49' in text
+    # Stops by itself rather than listening forever.
+    assert '$deadline' in text
+    # Windows PowerShell 5.1 reads a BOM-less file as ANSI.
+    with open(os.path.join(SCRIPTS, 'cve_smoke_banner.ps1'), 'rb') as f:
+        f.read().decode('ascii')
+
+
+def test_checklist_covers_cve_finding_and_unavailable_lookup() -> None:
+    path = os.path.join(REPO_ROOT, 'docs', 'SMOKE_TEST.md')
+    with open(path, 'r', encoding='utf-8') as f:
+        text = f.read()
+    assert 'cve_smoke_banner.ps1' in text
+    assert 'CVE-2021-41773' in text
+    assert 'lookup unavailable' in text
+    assert 'no known CVEs found' in text
+    assert 'addresses checked' in text

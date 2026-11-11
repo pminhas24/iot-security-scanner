@@ -6,7 +6,8 @@ Run this by hand before every release. It answers one question: **does
 The pass/fail signal is always the scan output — devices found, a results file
 written — never "the exe started".
 
-- **Time needed:** about 30 to 45 minutes, most of it waiting for the network scan.
+- **Time needed:** about 45 to 60 minutes, most of it waiting for the network scan.
+- **Internet access** on the clean machine, for the known-vulnerability (CVE) steps.
 - **You need:** the build machine, plus either Windows Sandbox on it or a second
   Windows PC without Python.
 - **Record results** as a comment on issue
@@ -62,7 +63,10 @@ a home network.
 
   ```powershell
   powershell -File scripts\prepare_sandbox_smoke_test.ps1
+  Copy-Item scripts\cve_smoke_banner.ps1 dist\
   ```
+
+  The second line puts a small helper for step 4.5 where the Sandbox can see it.
 
 - [ ] **2A.3** Double-click `scripts\sandbox-smoke-test.generated.wsb`. A clean
   Windows desktop opens in a window and runs the test automatically. Wait about
@@ -89,6 +93,7 @@ a home network.
 
   ```powershell
   Copy-Item C:\scan-only-build\iot-scanner.exe* $env:USERPROFILE\Desktop
+  Copy-Item C:\scan-only-build\cve_smoke_banner.ps1 $env:USERPROFILE\Desktop
   cd $env:USERPROFILE\Desktop
   ```
 
@@ -107,7 +112,8 @@ a home network.
   Python, and is fine. Any other path means Python is installed — use a
   different PC or use 2A.
 
-- [ ] **2B.2** Copy `dist\iot-scanner.exe` and `dist\iot-scanner.exe.sha256`
+- [ ] **2B.2** Copy `dist\iot-scanner.exe`, `dist\iot-scanner.exe.sha256` and
+  `scripts\cve_smoke_banner.ps1` (a small helper for step 4.5)
   from the build machine to a folder on that PC (USB stick, network share, or
   download them from your own cloud storage).
 
@@ -185,8 +191,9 @@ Only scan a network you own.
   ```
 
   Replace `192.168.1.0/24` with your range. **Leave it running.** Every address
-  in the range is tried in turn, so a /24 network can take 10 to 15 minutes
-  before the first results appear.
+  in the range is tried in turn, so finding the devices on a /24 network takes
+  about 10 minutes, and the whole run 10 to 20. While it works it prints
+  progress lines such as `64/254 addresses checked, 3 device(s) found`.
 
 - [ ] **4.3** Check the result against the list below.
 
@@ -195,12 +202,17 @@ Only scan a network you own.
 All of these must be true:
 
 - [ ] The last line printed is `exit code: 0`.
+- [ ] Progress lines appeared during the sweep: `Checking 254 address(es)`,
+  then lines ending `addresses checked, N device(s) found`, and a
+  `Found device:` line for each device. The screen never sat silent for more
+  than about a minute.
 - [ ] The output includes `[+] Found N device(s)` with **N of 1 or more**.
 - [ ] Your **router** is in the results (its address usually ends in `.1`, and
   is the "Default Gateway" shown by `ipconfig`).
 - [ ] At least one device lists `Open Ports`. A home router almost always shows
   `80/tcp` or `443/tcp`.
-- [ ] Each device shows a line like `Risk Score: 16/100 (LOW)`.
+- [ ] Each device shows a line like `Risk Score: 16/100 (LOW)`, followed by
+  `CVE check: skipped (dry run)`.
 - [ ] A device with port 22, 23, 80, 8080 or 8443 open shows a line containing
   `[DRY RUN] Would test`.
 - [ ] The output ends with a box containing `Scan completed in` and
@@ -253,7 +265,11 @@ These **are failures**:
   well-known default passwords such as `admin`/`admin`, a couple of seconds
   apart, and stops after 3 failures in a row. The device may log the attempts.
   The `-v` flag makes the output long and it shows the passwords being tried;
-  that is expected.
+  that is expected. Because this is not a dry run, it also looks the device's
+  SSH software up in the NVD vulnerability database, which sends that software's
+  name and version (nothing else) to `services.nvd.nist.gov`. That lookup is on
+  by default whenever `--vuln-check` is used; adding `--no-cve-lookup` switches
+  it off. Leave it on for this checklist.
 
   **Pass — all three must be true:**
 
@@ -293,16 +309,85 @@ These **are failures**:
   ship without ever having run in the exe on a clean machine. That gap is
   tracked in [#22](https://github.com/pminhas24/iot-security-scanner/issues/22).
 
-- [ ] **4.5** Inside the Sandbox only: copy the results out before closing the
+- [ ] **4.5** Check a real known-vulnerability (CVE) finding. This step is
+  required: it proves the exe can reach the NVD database over HTTPS on a clean
+  machine and turn the answer into a finding. It needs internet access. It
+  touches no real device and attempts no logins.
+
+  A helper script pretends to be an old, vulnerable web server on this machine
+  only. Open a **second** PowerShell window in the same folder and start it:
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\cve_smoke_banner.ps1
+  ```
+
+  It prints `Fake 'Apache 2.4.49' banner on 127.0.0.1:8022` and waits. Back in
+  the **first** window, run:
+
+  ```powershell
+  .\iot-scanner.exe -t 127.0.0.1 -p --ports 8022 --vuln-check -o cve-check.json
+  echo "exit code: $LASTEXITCODE"
+  ```
+
+  **Pass - all of these:**
+
+  - Under `Open Ports` there is a line containing `8022/tcp` and `Apache 2.4.49`.
+  - The line `CVE check: 1 service(s) checked, 2 CVE(s) found` (the number of
+    CVEs may differ if NVD's data has changed; it must be 1 or more).
+  - At least one line containing `cve_match: CVE-2021-41773`.
+  - A `Risk Score` above 0, and `exit code: 0`.
+
+  Then stop the helper with Ctrl+C in the second window.
+
+  **How to read anything else:**
+
+  | You see | Meaning | Record as |
+  |---|---|---|
+  | `CVE check: INCOMPLETE - lookup unavailable ...` and a line starting `[INFO] cve_lookup_unavailable` | The exe identified the service but could not get an answer from NVD. The reason is in the brackets on that line: `could not reach NVD` or `NVD request timed out` (no internet, or a firewall), `NVD rate limit reached` (wait a minute and retry), or `NVD returned ...` (a problem at NVD's end). A fuller reason is in a log line earlier in the output that contains `NVD query failed`. | **Not a pass.** Fix the connection and repeat. If it still fails with a working internet connection, record it as a failure with the exact reason and the `NVD query failed` log line; if that log line mentions a certificate or SSL, it is a build problem. |
+  | `CVE check: 1 service(s) checked, no known CVEs found` | The lookup worked but returned nothing for a version NVD is known to list. | **Failure.** Record the full output. |
+  | `CVE check: no service version identified ...` and no `Apache 2.4.49` under `Open Ports` | The exe did not read the helper's banner. Check the helper window is still running and shows `connection N answered`. | Repeat; a failure if the helper is running. |
+  | `Open Ports` is missing entirely | The helper is not running, or another program is using port 8022. | Restart the helper and repeat. |
+
+  This is the difference to remember when reading any scan: **"no known CVEs
+  found" means the database was asked and had nothing; "lookup unavailable"
+  means it was never asked.** Only the first is a result.
+
+- [ ] **4.6** (Optional) Look for a real finding on your own network. Run a
+  full, real check of the network:
+
+  ```powershell
+  .\iot-scanner.exe -r 192.168.1.0/24 -p --fingerprint --vuln-check -o real.json
+  ```
+
+  This attempts default-password logins on your devices, as in step 4.4. In
+  the results, each device has a `CVE check:` line:
+
+  - `... checked, M CVE(s) found` on an old device (a router, NAS or camera
+    that has not been updated for years) is what a real finding looks like.
+  - `... checked, no known CVEs found` is the most common result and is **not**
+    a failure. The scanner only matches exact version numbers, so it finds
+    nothing for much software that does have known problems (measured:
+    OpenSSH 7.4, OpenSSH 8.9p1, nginx 1.18.0 and lighttpd 1.4.35 all return
+    nothing). This is tracked in
+    [#28](https://github.com/pminhas24/iot-security-scanner/issues/28).
+  - `no service version identified ...` is also normal for devices that do not
+    announce what they run.
+  - `INCOMPLETE - lookup unavailable ...` on a machine where step 4.5 passed
+    means NVD was busy; it is not a failure of the exe.
+
+  Do not treat the absence of CVE findings here as a failure. Step 4.5 is the
+  pass/fail test.
+
+- [ ] **4.7** Inside the Sandbox only: copy the results out before closing the
   window, because everything in the Sandbox is deleted when it closes:
 
   ```powershell
-  Copy-Item .\results.json C:\scan-only-out\
+  Copy-Item .\*.json C:\scan-only-out\
   ```
 
   They appear on the build machine in `dist\sandbox-out\`.
 
-- [ ] **4.6** (Optional) Confirm the dashboard is correctly absent:
+- [ ] **4.8** (Optional) Confirm the dashboard is correctly absent:
   `.\iot-scanner.exe --web` should print
   `Error: Web dashboard module not yet available` and return to the prompt.
 
@@ -332,15 +417,20 @@ These **are failures**:
       Devices found:                (router included: yes / no)
       Time taken:
       results.json valid:           yes / no
+      Progress lines shown:         yes / no
   4.4 Real SSH check on own device: PASS / FAIL / not run (no SSH device)
+  4.5 CVE finding via helper:       PASS / FAIL / lookup unavailable (reason: )
+      CVE check line seen:
+  4.6 Real-network CVE lines seen (optional):
 
-  Overall: PASS / FAIL / INCOMPLETE (4.4 not run)
+  Overall: PASS / FAIL / INCOMPLETE (4.4 or 4.5 not completed)
 
   Failures and anything odd (exact messages):
   ```
 
-- [ ] **5.2** If everything passed — including step 4.4 and a run on a clean
-  machine (2A or 2B) — close #5. If 4.4 was not run, the result is INCOMPLETE:
+- [ ] **5.2** If everything passed — including steps 4.4 and 4.5 and a run on a
+  clean machine (2A or 2B) — close #5. If 4.4 was not run, or 4.5 only ever
+  showed "lookup unavailable", the result is INCOMPLETE:
   leave #5 open and decide there whether to release without it. The release (#12) must attach the
   exe with the **same build hash** you recorded here. If you rebuild for any
   reason, the hash changes and this checklist must be run again.

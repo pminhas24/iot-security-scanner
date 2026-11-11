@@ -15,10 +15,10 @@ IoT Security Scanner performs end-to-end security assessment of network-connecte
 ## Features
 
 - **Host Discovery** — Ping-sweep any subnet with auto-detected network CIDR
-- **Port Scanning** — TCP-connect port scan that flags dangerous protocols. Banner-based service/version fingerprinting is implemented in `port_scanner.py` but no entry point enables it yet ([#13](https://github.com/pminhas24/iot-security-scanner/issues/13))
+- **Port Scanning** — TCP-connect port scan that flags dangerous protocols. During a vulnerability check it also reads each open port's banner to identify the software and version running there (SSH, FTP and plain-HTTP servers)
 - **Device Fingerprinting** — Layered classification (hostname patterns, HTTP headers, UPnP/SSDP, port profiles) covering 12 device types (11 plus "unknown") and 130+ signatures (76 vendor, 23 hostname, 14 HTTP server, 18 port hints); the vendor table is keyed on MAC vendor and never fires, since host discovery no longer learns MAC addresses
 - **Vulnerability Detection** — Default credential testing (SSH, Telnet, HTTP Basic Auth) with rate limiting and dry-run safety mode
-- **CVE Lookup** — Opt-in NVD lookup with a database-backed cache, switched on from the dashboard settings; see [CVE Lookup](#cve-lookup) for what it does and its current limits
+- **CVE Lookup** — Identified services are checked against the NVD database of known vulnerabilities. On by default with the vulnerability check in the CLI, the exe and the dashboard; see [CVE Lookup](#cve-lookup) for what it sends, how to read the result, and its limits
 - **Risk Scoring** — 0–100 composite score per device with CRITICAL / HIGH / MEDIUM / LOW levels
 - **Database Persistence** — SQLite (zero-config) backend with full scan history
 - **Web Dashboard** — Flask + HTMX dashboard with REST API, live scan progress, risk summary, and device drill-down
@@ -48,8 +48,8 @@ Phase 1: Network Discovery
 
 Phase 2: Port Scanning
   └─ Stdlib TCP-connect scan → open ports, dangerous port flags
-     (service name comes from a static port table; product/version stay empty, because
-      the banner-fingerprinting option in port_scanner.py is not enabled by the CLI or dashboard)
+     (service name comes from a static port table; during a vulnerability check the
+      banner on each open port is also read to identify product and version)
 
 Phase 3: Device Fingerprinting
   └─ Hostname regex → (MAC vendor table — dormant, no MAC is ever populated) → HTTP Server
@@ -58,7 +58,7 @@ Phase 3: Device Fingerprinting
 Phase 4: Vulnerability Detection
   └─ Default credential tests (SSH / Telnet / HTTP Basic Auth)
   └─ Dangerous port flagging with device-type-aware severity
-  └─ Optional NVD CVE lookup (dashboard setting, off by default)
+  └─ Known-CVE lookup for each identified service (NVD; on by default, can be switched off)
   └─ Risk score accumulation (CRITICAL +25, HIGH +15, MEDIUM +8, LOW +3)
 
 Phase 5: Database Storage
@@ -101,19 +101,51 @@ Scores are capped at 100. The final score maps to a risk level:
 
 ## CVE Lookup
 
-The scanner can match identified services against known CVEs from the [NVD API 2.0](https://nvd.nist.gov/developers/vulnerabilities).
+During a vulnerability check, the scanner identifies the software and version behind each open port and looks it up in the [NVD](https://nvd.nist.gov/developers/vulnerabilities) database of known vulnerabilities (CVEs).
 
-- **Opt-in.** It is off by default. Turn it on in the web dashboard under **Settings → "Check known CVEs (NVD)"**. It is skipped in dry-run mode.
-- **Lookup strategy.** If a port has a CPE, NVD is queried by CPE (`virtualMatchString`). With no CPE, it falls back to a keyword search on `<product> <version>` and keeps only CVEs whose configurations reference that exact version, to cut keyword false positives. With no CPE and no product + version, nothing is queried.
-- **Database-backed cache.** Results are stored in the scan database (`cve_cache` table) and reused for 7 days, so repeat scans don't re-query NVD for the same service.
-- **Rate limiting.** Requests are spaced to respect NVD's limits: about one every 6 seconds without an API key, one every 0.6 seconds with `NVD_API_KEY` set in the environment.
-- **Reporting.** Each match is a `cve_match` finding with severity taken from its CVSS base score. At most 5 CVEs are reported per port (most severe first), and CVEs together add at most 30 points to a device's risk score.
-- **Failure handling.** A failed or empty NVD response never fails a scan; the device simply gets no CVE findings.
+**When it runs**
 
-**Current limits — read before relying on it:**
+| Where | On by default? | How to switch it off |
+|---|---|---|
+| CLI and standalone exe | Yes, whenever you pass `--vuln-check` together with `-p` | Add `--no-cve-lookup` |
+| Web dashboard | Yes, for Quick and Full scans | Untick **Settings → "Check known CVEs (NVD)"** |
 
-- The lookup needs a product and version for each open port. Those only come from banner fingerprinting, which no entry point currently enables, and the scanner never builds a CPE. As shipped, switching the setting on therefore produces no CVE findings ([#13](https://github.com/pminhas24/iot-security-scanner/issues/13)). The lookup, cache, and keyword fallback are exercised by the test suite, not yet by a real scan.
-- It is wired into dashboard scans only. The CLI and the standalone exe have no CVE lookup.
+It is always skipped in a dry run. A dashboard settings file that was saved earlier with the box unticked stays off.
+
+**What it sends.** For each identified service, only its product name and version (for example `OpenSSH 8.9p1`) are sent to `services.nvd.nist.gov`. No addresses, hostnames or anything else about your network leave your machine. It needs internet access.
+
+**How a service is identified.** The scanner opens one extra connection to each open port and reads the banner. It recognises SSH banners, FTP greetings and the `Server:` header of plain-HTTP web servers on ports 80 and 8080. Anything else, including web servers on other ports and services behind TLS (ports 443 and 8443), is usually not identified and so is not looked up.
+
+**How the lookup works**
+
+- NVD is searched by keyword (`<product> <version>`), and only CVEs that list that exact version string are kept, to avoid false matches.
+- At most 5 CVEs are reported per port, most severe first, each as a `cve_match` finding with severity from its CVSS score. CVEs together add at most 30 points to a device's risk score.
+- Requests are spaced to respect NVD's limits: about one every 6 seconds, or one every 0.6 seconds with a free [NVD API key](https://nvd.nist.gov/developers/request-an-api-key) set in the `NVD_API_KEY` environment variable.
+- Answers are cached for 7 days so the same service is not looked up twice. The dashboard, and the CLI with `--save-db`, keep the cache in the scan database; otherwise the CLI keeps it only for that run.
+
+### Reading the result
+
+Every device that had a vulnerability check gets a `CVE check:` line on the console and a `cve_check` field in the JSON output. **Read this line before trusting an empty CVE list:** it tells you whether the device was actually looked up. Even then, a lookup that finds nothing is not a clean bill of health (see [Limits](#limits)).
+
+| `CVE check:` line | What it means |
+|---|---|
+| `N service(s) checked, M CVE(s) found` | The lookup ran. The CVEs are listed as `cve_match` findings. |
+| `N service(s) checked, no known CVEs found` | The lookup ran and NVD listed nothing under those exact version numbers. It does **not** mean the device is safe: this is the usual result even for old software, because most CVEs are recorded as version ranges, which the scanner does not match yet. |
+| `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request. Those services were **not** checked. Scan again later. |
+| `no service version identified on any open port, nothing to look up` | The lookup had nothing to work with. The device was **not** checked against CVEs. |
+| `skipped (dry run)` / `skipped (--no-cve-lookup)` | You turned it off for this run. |
+| `not run - no port scan (add -p)` | `--vuln-check` was used without `-p`. |
+
+A failed lookup also appears as a `cve_lookup_unavailable` finding naming the service, the port and the reason, and the summary at the end of the scan counts the affected devices. It adds nothing to the risk score, so do not read a low score on such a device as a pass. In the dashboard, the device list shows **CVE check incomplete** under the risk badge and the device page lists the finding.
+
+A failed lookup is never cached, so the next scan asks again. After 3 failed lookups in a row the scanner stops asking NVD for the rest of that scan, so an outage does not add a 30-second timeout for every service; services already in the cache are still reported.
+
+### Limits
+
+- **"No known CVEs found" does not mean "not vulnerable".** Many CVEs are recorded in NVD as a version *range* ("everything before 9.6"). The scanner only keeps CVEs that name the exact version string it saw, so those are missed. In a check against the live database, Apache 2.4.49 and vsFTPd 2.3.4 returned matches, while OpenSSH 7.4, OpenSSH 8.9p1, nginx 1.18.0 and lighttpd 1.4.35 returned none. Expect "no known CVEs found" for most devices until range matching is added ([#28](https://github.com/pminhas24/iot-security-scanner/issues/28)).
+- **Matches can be false alarms on patched systems.** Linux distributions fix vulnerabilities without changing the upstream version number, so `OpenSSH 8.9p1` on an up-to-date Ubuntu can still match CVEs it is no longer affected by. Treat a match as "check this device", not as proof.
+- Only services that announce a product and version in their banner can be checked (see above).
+- The dashboard's summary counts treat a device with an unavailable lookup as "low"; only the device list and device page flag it.
 
 ---
 
@@ -125,7 +157,8 @@ The scanner operates primarily in **active mode**, where it directly probes targ
 |---|---|---|
 | TCP ping sweep | Active | Stdlib `socket` connect/RST probes against a handful of common ports enumerate live hosts — no ICMP, no elevated privileges |
 | TCP connect scan | Active | Stdlib `socket` full TCP handshake per port; the only port-scan technique (no SYN scan) |
-| Banner-based service/version fingerprinting | Active | Implemented (`PortScanner(fingerprint=True)`) but not enabled by the CLI or dashboard; when on, reads bytes from an already-open TCP connection and parses product/version from the banner |
+| Banner-based service/version fingerprinting | Active | Runs with the vulnerability check (CLI `--vuln-check`, dashboard Quick and Full scans). Opens one extra connection per open port and reads the banner; on ports 80, 443, 8080 and 8443 it first sends a minimal `GET / HTTP/1.0` request |
+| CVE lookup | Outbound to the internet | Sends each identified product name and version to `services.nvd.nist.gov`; nothing is sent to the scanned devices |
 | HTTP banner grabbing | Active | `requests` fetches `Server` header and page `<title>` from web ports |
 | UPnP/SSDP enumeration | Active | Sends a unicast M-SEARCH to the device and parses the returned device description XML; attempted only when port 49152, 1900 or 5000 is found open (none are in the default port list) |
 | Default credential testing | Active | Paramiko (SSH), raw sockets (Telnet), `requests` (HTTP Basic Auth) |
@@ -183,7 +216,14 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 ## Performance and Concurrency
 
 - **TCP connect scan** is the only port-scan technique — no SYN scan, no elevated privileges required. Per-connection timeout is configurable (default 0.5s).
-- **Per-device port scans** are executed sequentially in the CLI pipeline. No thread pool is used for the scanning phases; parallelism was traded for simplicity and to avoid overwhelming constrained IoT devices.
+- **Everything is sequential.** Addresses, ports and devices are handled one at a time; no thread pool is used. Parallelism was traded for simplicity and to avoid overwhelming constrained IoT devices. Concurrent scanning is planned ([#24](https://github.com/pminhas24/iot-security-scanner/issues/24)).
+- **Expected scan time.** These figures are worked out from the timeouts, not benchmarked:
+  - *Finding devices:* an address with nothing on it takes about 2.5 seconds (5 probe ports × 0.5 s), so a full /24 (254 addresses) takes around 10 minutes. The CLI prints progress (`64/254 addresses checked, 3 device(s) found`) and each device as it is found.
+  - *Port scan:* up to about 4.5 seconds per device with the default 9 ports.
+  - *Identifying services:* one extra connection per open port, up to about 1 second for a port that sends nothing.
+  - *Default-password tests:* a few seconds per SSH, Telnet or web login service, by design.
+  - *CVE lookup:* about 6 seconds per distinct service without an NVD API key, under 1 second with one. If NVD is unreachable, up to 30 seconds for each of the first 3 failed lookups, then no more.
+  - *Overall:* a full check of a typical home /24 takes roughly 10 to 20 minutes. Scanning one device with `-t` takes well under a minute.
 - **Web dashboard scan triggers** dispatch scans as a **daemon background thread**, returning immediately with a "started" response. A running-scan record in the database prevents concurrent overlapping scans (a second start request gets HTTP 409).
 - **Credential testing** is deliberately rate-limited (2-second delay between attempts, 5-attempt cap per service, 3-consecutive-failure lockout) to protect target devices from accidental denial of service.
 
@@ -194,7 +234,8 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 > **This tool is intended for use on networks and devices you own or have explicit written authorization to test. Unauthorized scanning is illegal in most jurisdictions.**
 
 - Only run this scanner against networks and devices you control or have been given written permission to assess.
-- Use `--dry-run` to see which credential tests would run without attempting any logins. Discovery and port scanning still connect to the target.
+- Use `--dry-run` to see which credential tests would run without attempting any logins. It also skips the CVE lookup. Discovery, port scanning and banner reading still connect to the target.
+- The CVE lookup sends identified product names and versions to `services.nvd.nist.gov`. Use `--no-cve-lookup` (or untick the dashboard setting) to keep a scan entirely on your own network.
 - The credential tester includes hard limits (`max_attempts=5`, `lockout_threshold=3`) specifically to avoid triggering account lockouts on target devices. Do not modify these values carelessly.
 - Telnet probing uses raw socket I/O with built-in delays to avoid overwhelming resource-constrained firmware.
 - Scan activity is logged to the console; pass `--log-file scan.log` to also keep a file for audit trail purposes.
@@ -264,8 +305,11 @@ python src/cli.py -q -r 192.168.1.0/24
 # Discovery + ports + fingerprinting + vulnerability checks
 python src/cli.py -r 192.168.1.0/24 -p --fingerprint --vuln-check
 
-# Preview vulnerability checks without connecting (dry run)
+# Preview which password tests would run, without attempting any logins (dry run)
 python src/cli.py -r 192.168.1.0/24 -p --vuln-check --dry-run
+
+# Vulnerability check without the NVD CVE lookup (nothing leaves your network)
+python src/cli.py -r 192.168.1.0/24 -p --vuln-check --no-cve-lookup
 
 # Custom port list
 python src/cli.py -t 192.168.1.1 -p --ports 22,23,80,443,554,8080
@@ -299,7 +343,8 @@ python src/cli.py --web --web-port 8080
 | `-v, --verbose` | Enable debug output |
 | `-o, --output FILE` | Write results to JSON file |
 | `--log-file FILE` | Write logs to file |
-| `--dry-run` | Preview vulnerability checks without connecting |
+| `--dry-run` | List the credential tests that would run without attempting any logins; also skips the CVE lookup |
+| `--no-cve-lookup` | With `--vuln-check`, skip the NVD CVE lookup |
 
 ---
 
@@ -316,7 +361,7 @@ python src/cli.py --web --web-port 8080
   "state": "up",
   "port_scan": {
     "open_ports": [
-      { "port": 80, "service": "http", "product": "", "version": "", "cpe": null, "is_dangerous": true, "severity": "medium" },
+      { "port": 80, "service": "http", "product": "nginx", "version": "1.18.0", "cpe": null, "is_dangerous": true, "severity": "medium" },
       { "port": 554, "service": "rtsp", "product": "", "version": "", "cpe": null, "is_dangerous": true, "severity": "high" }
     ]
   },
@@ -345,7 +390,8 @@ python src/cli.py --web --web-port 8080
         "port": 554
       }
     ]
-  }
+  },
+  "cve_check": "CVE check: 1 service(s) checked, no known CVEs found"
 }
 ```
 
@@ -396,7 +442,7 @@ iot-security-scanner/
 │   │   ├── network_discovery.py      # Phase 1: stdlib TCP ping sweep, host enumeration
 │   │   ├── tcp_probe.py              # Shared TCP probe (open / closed / refused) and banner reader
 │   │   ├── port_scanner.py           # Phase 2: TCP-connect scan, dangerous port classification
-│   │   ├── service_signatures.py     # Banner → product/version parser (not yet enabled by an entry point)
+│   │   ├── service_signatures.py     # Banner → product/version parser, used by the vulnerability check
 │   │   ├── device_fingerprinting.py  # Phase 3: layered device classification (MAC-vendor layer dormant)
 │   │   ├── signatures.py             # Vendor/hostname/HTTP/port signature tables (130+ entries)
 │   │   ├── vulnerability_checker.py  # Phase 4: Credential tests, risk scoring
@@ -433,8 +479,8 @@ iot-security-scanner/
 | Context-Aware Severity | Severity downgraded when a port is expected for the identified device type |
 | Banner Grabbing | HTTP `Server` headers and page titles extracted for fingerprinting |
 | UPnP Enumeration | Unicast M-SEARCH to the device and device description XML parsing, when a UPnP port is found open |
-| Service Version Detection | Banner-based product/version parsing exists in code but is not enabled by the CLI or dashboard ([#13](https://github.com/pminhas24/iot-security-scanner/issues/13)) |
-| CVE Lookup | Opt-in NVD lookup with a 7-day database cache; see [CVE Lookup](#cve-lookup) for current limits |
+| Service Version Detection | Product and version read from SSH, FTP and plain-HTTP banners during a vulnerability check |
+| CVE Lookup | Identified services checked against NVD by default, with a 7-day cache and an explicit "lookup unavailable" result when NVD cannot be reached; see [CVE Lookup](#cve-lookup) |
 | Risk Scoring | 0–100 per-device composite score drives prioritized remediation output |
 | Scan History | Full historical records, queryable by device IP and by finding severity |
 
@@ -445,8 +491,9 @@ iot-security-scanner/
 - No MAC address or vendor detection — host discovery uses a TCP sweep, not ARP, so those fields are always empty
 - Subnet detection assumes a /24 mask; non-standard CIDRs require manual `-r` input
 - Default credential list covers common IoT defaults only — not a full brute-force tool
-- No service version detection from a real scan — banner fingerprinting is not enabled by any entry point, so product/version are always empty
-- CVE lookup is dashboard-only and, because of the point above, does not produce findings yet; in practice detection is still rule-based (see [CVE Lookup](#cve-lookup))
+- Service versions are only identified for SSH, FTP and plain-HTTP servers that announce them; services behind TLS are not identified
+- CVE matching is exact-version only: it misses CVEs recorded as version ranges and can flag distribution-patched software (see [CVE Lookup](#cve-lookup))
+- Scans are sequential and slow: about 10 minutes to sweep a /24 before any results
 - SQLite is the only supported database; the `--db-type postgresql` option is known to be broken
 - UPnP/SSDP probing only runs when port 49152, 1900 or 5000 is found open, and none of those are in the default port list — add them with `--ports` to use it
 - Web dashboard scan triggers use background threads with no persistent job queue
@@ -456,7 +503,8 @@ iot-security-scanner/
 
 ## Future Improvements
 
-- Enable banner fingerprinting from the CLI and dashboard so CVE lookup has product/version data to match on
+- Version-range CVE matching and CPE construction, so CVE lookup is not limited to exact version strings
+- Concurrent scanning to cut sweep time
 - MQTT broker interaction testing (unauthenticated subscribe/publish checks)
 - CoAP active probing (`GET /.well-known/core` resource discovery)
 - Scheduled recurring scans with change-detection alerts
