@@ -74,6 +74,35 @@ print('OK')
     assert 'OK' in result.stdout
 
 
+def test_vulnerability_checker_resolves_without_paramiko() -> None:
+    """
+    VulnerabilityChecker is usable for everything except a live SSH
+    credential test when paramiko is absent (#19).
+
+    paramiko is only needed once an SSH login is actually attempted, so
+    resolving the class, constructing it, and a dry-run SSH check must
+    all work - and must not import paramiko - without it installed.
+    """
+    script = _BLOCKER.replace(
+        "BLOCKED = ('paramiko', 'requests')", "BLOCKED = ('paramiko',)"
+    ) + """
+import scanner
+import scanner.vulnerability_checker
+
+checker = scanner.VulnerabilityChecker(dry_run=True)
+findings = checker._test_ssh_credentials('192.0.2.1', 22)
+assert [f.vuln_type for f in findings] == ['default_credentials_check']
+
+assert 'paramiko' not in sys.modules
+print('OK')
+"""
+    result = _run_in_fresh_interpreter(script)
+    assert result.returncode == 0, (
+        f'VulnerabilityChecker needed paramiko at import:\n{result.stderr}'
+    )
+    assert 'OK' in result.stdout
+
+
 def test_heavy_names_still_resolve_lazily_from_package_root() -> None:
     """VulnerabilityChecker / DeviceFingerprinter resolve for existing callers."""
     script = """

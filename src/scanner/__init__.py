@@ -2,11 +2,13 @@
 IoT Security Scanner - Scanner Module
 
 Discovery and port scanning (NetworkDiscovery, PortScanner) are stdlib-only
-and import eagerly. DeviceFingerprinter and VulnerabilityChecker pull in
-requests and paramiko (-> cryptography/bcrypt/PyNaCl) respectively, so they
-resolve lazily via module __getattr__ (PEP 562): a scan-only consumer can
-import this package, and network_discovery/port_scanner, without either
-heavy dependency installed. Existing callers doing
+and import eagerly. DeviceFingerprinter and VulnerabilityChecker both pull
+in requests, so they resolve lazily via module __getattr__ (PEP 562): a
+scan-only consumer can import this package, and network_discovery/
+port_scanner, without it installed. paramiko (-> cryptography/bcrypt/
+PyNaCl) is never imported by this package or by importing
+vulnerability_checker; the checker imports it only when an SSH credential
+test actually runs. Existing callers doing
 `from scanner import VulnerabilityChecker` are unaffected - the name still
 resolves, just on first access instead of at package-import time.
 """
