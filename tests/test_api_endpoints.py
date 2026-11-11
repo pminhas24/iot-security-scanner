@@ -243,3 +243,59 @@ def test_scan_with_cve_lookup_passes_cache(client):
         _start_scan_and_wait(client, captured, "vc_kwargs")
 
     assert captured.get("vc_kwargs", {}).get("cve_cache") is not None
+
+
+def test_dashboard_flags_device_whose_cve_lookup_failed(tmp_path, monkeypatch):
+    """
+    #20: a device whose CVE lookup could not be completed must not look
+    clean. It scores 0 / "low", so the device list has to say the CVE
+    check is incomplete, and the detail page has to show why.
+    """
+    from api.app import create_app
+    from database.db_manager import DatabaseManager
+    from scanner.models import (
+        DeviceScanResult, PortInfo, PortScanResult, Severity,
+        VulnerabilityDetail, VulnerabilityReport,
+    )
+    from scanner.network_discovery import DiscoveredDevice
+
+    def _result(ip, vulnerabilities):
+        port = PortInfo(port=8000, service="http-alt", product="lighttpd",
+                        version="1.4.55")
+        return DeviceScanResult(
+            device=DiscoveredDevice(ip_address=ip),
+            port_scan=PortScanResult(ip_address=ip, open_ports=[port]),
+            vulnerability_report=VulnerabilityReport(
+                ip_address=ip, vulnerabilities=vulnerabilities,
+            ),
+        )
+
+    unavailable = VulnerabilityDetail(
+        vuln_type="cve_lookup_unavailable", severity=Severity.INFO,
+        details=("CVE lookup unavailable for lighttpd 1.4.55 on port 8000 "
+                 "(NVD request timed out). This service was NOT checked "
+                 "against known CVEs."),
+        port=8000,
+    )
+    db_path = str(tmp_path / "dash.db")
+    with DatabaseManager(db_type="sqlite", db_path=db_path) as db:
+        db.initialize_schema()
+        db.save_scan(
+            network_range="10.0.0.0/24", scan_type="full",
+            results=[
+                _result("10.0.0.5", [unavailable]),
+                _result("10.0.0.6", []),
+            ],
+        )
+
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
+    app = create_app({"db_type": "sqlite", "db_path": db_path})
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        index = c.get("/").get_data(as_text=True)
+        detail = c.get("/device/10.0.0.5").get_data(as_text=True)
+
+    # Exactly one of the two devices is flagged on the list page.
+    assert index.count("CVE check incomplete") == 1
+    assert "CVE lookup unavailable for lighttpd 1.4.55" in detail
+    assert "No vulnerabilities detected" not in detail

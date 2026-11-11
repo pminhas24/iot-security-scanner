@@ -16,8 +16,12 @@ Rate limiting respects NVD's published limits: 5 requests / 30s without an
 API key (~6s spacing) and 50 / 30s with one (~0.6s spacing). Set the key in
 the NVD_API_KEY environment variable; it is sent in the ``apiKey`` header.
 
-All network/parse failures degrade to an empty result so a CVE lookup can
-never break a scan.
+A lookup that cannot be completed (timeout, connection error, HTTP error,
+rate-limit response, unparseable body) raises CveLookupError. It never
+returns an empty list: [] means "NVD answered and nothing matched", and a
+caller must be able to tell that apart from "we could not ask" (#20).
+Callers decide how to report the failure; VulnerabilityChecker records it
+as a "CVE lookup unavailable" finding so the scan carries on.
 """
 
 import logging
@@ -46,6 +50,20 @@ _CVSS_METRIC_PRECEDENCE = ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2")
 # Monotonic timestamp of the last NVD request, for rate limiting.
 _last_request_time: float = 0.0
 
+# HTTP statuses that mean "you are being rate limited". NVD answers 403
+# when its request limit is exceeded; 429 is the generic status.
+_RATE_LIMIT_STATUSES = (403, 429)
+
+
+class CveLookupError(Exception):
+    """
+    Raised when an NVD lookup could not be completed.
+
+    The message is a short, user-readable reason ("NVD request timed
+    out", "NVD rate limit reached (HTTP 403)") suitable for showing in a
+    scan result.
+    """
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -65,8 +83,13 @@ def lookup_cves(
         cpe: CPE identifier from Nmap, or None if not fingerprinted.
 
     Returns:
-        List of VulnerabilityDetail (vuln_type="cve_match"). Empty on any
-        failure, when there is nothing to search on, or when no CVEs match.
+        List of VulnerabilityDetail (vuln_type="cve_match"). Empty when
+        there is nothing to search on, or when NVD answered and no CVEs
+        match.
+
+    Raises:
+        CveLookupError: If NVD could not be queried or its answer could
+            not be read. Never swallowed into an empty list.
     """
     if cpe:
         params = {"virtualMatchString": cpe}
@@ -79,17 +102,27 @@ def lookup_cves(
         version_filter = True
 
     data = _query_nvd(params)
-    if not data:
-        return []
+
+    # A real NVD answer always carries a "vulnerabilities" list, empty
+    # when nothing matched. An HTTP 200 without one (an error-shaped body
+    # such as {"message": ...}) is a failed lookup, not "no CVEs".
+    items = data.get("vulnerabilities")
+    if not isinstance(items, list):
+        raise _lookup_failed(
+            "NVD returned an unexpected response", params, None
+        )
 
     results: list[VulnerabilityDetail] = []
-    for item in data.get("vulnerabilities", []):
-        cve = item.get("cve", {})
-        if not cve:
-            continue
-        if version_filter and not _version_in_configurations(cve, version):
-            continue
-        results.append(_to_vuln_detail(cve))
+    try:
+        for item in items:
+            cve = item.get("cve", {})
+            if not cve:
+                continue
+            if version_filter and not _version_in_configurations(cve, version):
+                continue
+            results.append(_to_vuln_detail(cve))
+    except (AttributeError, TypeError, KeyError) as e:
+        raise _lookup_failed("NVD returned an unexpected response", params, e)
 
     return results
 
@@ -112,8 +145,14 @@ def _throttle() -> None:
     _last_request_time = time.monotonic()
 
 
-def _query_nvd(params: dict) -> Optional[dict]:
-    """Issue a rate-limited NVD request; return parsed JSON or None on error."""
+def _query_nvd(params: dict) -> dict:
+    """
+    Issue a rate-limited NVD request and return the parsed JSON object.
+
+    Raises:
+        CveLookupError: On a timeout, connection error, rate-limit or
+            other HTTP error status, or a body that is not a JSON object.
+    """
     _throttle()
 
     headers = {}
@@ -128,11 +167,39 @@ def _query_nvd(params: dict) -> Optional[dict]:
             headers=headers,
             timeout=REQUEST_TIMEOUT,
         )
+    except requests.exceptions.Timeout as e:
+        raise _lookup_failed("NVD request timed out", params, e)
+    except requests.exceptions.RequestException as e:
+        raise _lookup_failed("could not reach NVD", params, e)
+
+    status = getattr(response, "status_code", None)
+    if status in _RATE_LIMIT_STATUSES:
+        raise _lookup_failed(
+            f"NVD rate limit reached (HTTP {status})", params, None
+        )
+
+    try:
         response.raise_for_status()
-        return response.json()
-    except (requests.exceptions.RequestException, ValueError) as e:
-        logger.warning(f"NVD query failed (params={params}): {e}")
-        return None
+    except requests.exceptions.RequestException as e:
+        raise _lookup_failed(f"NVD returned HTTP {status}", params, e)
+
+    try:
+        data = response.json()
+    except ValueError as e:
+        raise _lookup_failed("NVD returned an unreadable response", params, e)
+    if not isinstance(data, dict):
+        raise _lookup_failed("NVD returned an unreadable response", params, None)
+    return data
+
+
+def _lookup_failed(
+    reason: str, params: dict, cause: Optional[Exception]
+) -> CveLookupError:
+    """Log a failed NVD query and build the error to raise for it."""
+    logger.warning(f"NVD query failed (params={params}): {reason}: {cause}")
+    error = CveLookupError(reason)
+    error.__cause__ = cause
+    return error
 
 
 # ---------------------------------------------------------------------------

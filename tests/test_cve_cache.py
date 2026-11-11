@@ -186,3 +186,77 @@ def test_serialize_deserialize_round_trips_severity_enum():
     assert restored[0].vuln_type == "cve_match"
     assert restored[0].severity == Severity.CRITICAL
     assert restored[0].port is None
+
+
+# ---------------------------------------------------------------------------
+# A failed lookup is never cached (#20)
+# ---------------------------------------------------------------------------
+
+class LookupFailed(Exception):
+    pass
+
+
+def test_failed_lookup_is_not_cached_and_propagates():
+    db = FakeDb(cached=None)
+
+    def failing_lookup(product, version, cpe):
+        raise LookupFailed("NVD timed out")
+
+    cache = CveCache(db, lookup_fn=failing_lookup)
+
+    with pytest.raises(LookupFailed):
+        cache.get_or_lookup("lighttpd", "1.4.55", None)
+
+    # Nothing written: a failure must not be stored as "no CVEs".
+    assert db.upserts == []
+
+
+def test_failed_lookup_is_retried_on_the_next_call(db):
+    """Real SQLite DatabaseManager: fail once, then succeed."""
+    outcomes = [LookupFailed("NVD timed out"), [_detail("CVE-RETRY")]]
+    calls = []
+
+    def flaky_lookup(product, version, cpe):
+        calls.append((product, version, cpe))
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    cache = CveCache(db, lookup_fn=flaky_lookup)
+
+    with pytest.raises(LookupFailed):
+        cache.get_or_lookup("lighttpd", "1.4.55", None)
+    assert db.get_cached_cves("kw:lighttpd|1.4.55") is None
+
+    results = cache.get_or_lookup("lighttpd", "1.4.55", None)
+
+    assert len(calls) == 2  # the failure did not satisfy the second call
+    assert results[0].details.startswith("CVE-RETRY")
+    assert db.get_cached_cves("kw:lighttpd|1.4.55") is not None
+
+
+def test_get_cached_returns_fresh_hit_without_calling_lookup():
+    cached = {
+        "results_json": json.dumps([_detail("CVE-CACHED").to_dict()]),
+        "queried_at": datetime.now(timezone.utc).isoformat(),
+    }
+    lookup, calls = _fake_lookup([_detail("CVE-FRESH")])
+    cache = CveCache(FakeDb(cached=cached), lookup_fn=lookup)
+
+    results = cache.get_cached("y", "1.0", "cpe:2.3:a:x:y:1.0")
+
+    assert calls == []
+    assert results[0].details.startswith("CVE-CACHED")
+
+
+def test_get_cached_returns_none_on_miss_or_stale_and_never_looks_up():
+    stale = {
+        "results_json": "[]",
+        "queried_at": (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(),
+    }
+    lookup, calls = _fake_lookup([_detail("CVE-FRESH")])
+
+    assert CveCache(FakeDb(None), lookup_fn=lookup).get_cached("y", "1", None) is None
+    assert CveCache(FakeDb(stale), lookup_fn=lookup).get_cached("y", "1", None) is None
+    assert calls == []

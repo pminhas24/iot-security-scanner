@@ -211,3 +211,136 @@ def test_cve_contribution_below_cap_is_unchanged():
     # One HIGH CVE = 15, below the cap, so unaffected.
     score, _ = vc._compute_risk_score([_cve(Severity.HIGH)])
     assert score == 15
+
+
+# ---------------------------------------------------------------------------
+# A failed lookup shows as "CVE lookup unavailable", never as clean (#20)
+# ---------------------------------------------------------------------------
+
+class FailingCache:
+    """Stand-in for CveCache whose lookups always fail."""
+
+    def __init__(self, message="NVD request timed out"):
+        self._message = message
+        self.calls = []
+
+    def get_or_lookup(self, product, version, cpe):
+        self.calls.append((product, version, cpe))
+        raise RuntimeError(self._message)
+
+
+def _versioned(port):
+    return PortInfo(
+        port=port, service="http-alt", product="lighttpd",
+        version=f"1.4.{port}",
+    )
+
+
+def test_failed_lookup_is_reported_as_unavailable_not_clean():
+    vc = VulnerabilityChecker(cve_cache=FailingCache())
+
+    report = vc.check(_device(), _port_scan(_versioned_port()), None)
+
+    unavailable = [
+        v for v in report.vulnerabilities
+        if v.vuln_type == "cve_lookup_unavailable"
+    ]
+    assert len(unavailable) == 1
+    finding = unavailable[0]
+    assert finding.port == 8000
+    assert "CVE lookup unavailable" in finding.details
+    assert "lighttpd 1.4.55" in finding.details
+    assert "NVD request timed out" in finding.details
+    # The device must not read as checked-and-clean.
+    assert "not checked" in finding.details.lower()
+    assert report.vulnerabilities != []
+    # ...but an unanswered question is not evidence of risk either.
+    assert finding.severity == Severity.INFO
+    assert report.risk_score == 0
+
+
+def test_successful_lookup_with_no_matches_adds_no_finding():
+    cache = FakeCache([])
+    vc = VulnerabilityChecker(cve_cache=cache)
+
+    report = vc.check(_device(), _port_scan(_versioned_port()), None)
+
+    assert len(cache.calls) == 1
+    assert report.vulnerabilities == []  # looked up, genuinely nothing
+
+
+def test_lookups_stop_after_repeated_failures_but_every_port_is_reported():
+    cache = FailingCache()
+    vc = VulnerabilityChecker(cve_cache=cache)
+    ports = [_versioned(p) for p in (8000, 8001, 8002, 8003, 8004)]
+    port_scan = PortScanResult(
+        ip_address="192.168.1.10", open_ports=ports, dangerous_ports=[],
+    )
+
+    report = vc.check(_device(), port_scan, None)
+
+    # NVD is not asked again once it has failed three times running...
+    assert len(cache.calls) == VulnerabilityChecker.CVE_LOOKUP_FAILURE_LIMIT
+    # ...but all five services are still flagged as not checked.
+    unavailable = [
+        v for v in report.vulnerabilities
+        if v.vuln_type == "cve_lookup_unavailable"
+    ]
+    assert sorted(v.port for v in unavailable) == [8000, 8001, 8002, 8003, 8004]
+
+
+def test_a_successful_lookup_resets_the_failure_count():
+    class Flaky:
+        def __init__(self):
+            self.calls = 0
+
+        def get_or_lookup(self, product, version, cpe):
+            self.calls += 1
+            if self.calls % 2:
+                raise RuntimeError("NVD request timed out")
+            return []
+
+    cache = Flaky()
+    vc = VulnerabilityChecker(cve_cache=cache)
+    ports = [_versioned(p) for p in range(8000, 8008)]
+    port_scan = PortScanResult(
+        ip_address="192.168.1.10", open_ports=ports, dangerous_ports=[],
+    )
+
+    vc.check(_device(), port_scan, None)
+
+    assert cache.calls == 8  # never three failures in a row, so never cut off
+
+
+def test_cached_cves_are_still_reported_after_the_cut_off():
+    """Once NVD is given up on, answers already in the cache still count."""
+    class PartlyCached:
+        def __init__(self):
+            self.lookups = []
+
+        def get_or_lookup(self, product, version, cpe):
+            self.lookups.append(version)
+            raise RuntimeError("NVD request timed out")
+
+        def get_cached(self, product, version, cpe):
+            if version == "1.4.9000":
+                return [VulnerabilityDetail(
+                    vuln_type="cve_match", severity=Severity.CRITICAL,
+                    details="CVE-2020-0001: cached finding", port=None,
+                )]
+            return None
+
+    cache = PartlyCached()
+    vc = VulnerabilityChecker(cve_cache=cache)
+    ports = [_versioned(p) for p in (8000, 8001, 8002, 8003, 9000)]
+    port_scan = PortScanResult(
+        ip_address="192.168.1.10", open_ports=ports, dangerous_ports=[],
+    )
+
+    report = vc.check(_device(), port_scan, None)
+
+    by_port = {v.port: v.vuln_type for v in report.vulnerabilities}
+    assert by_port[9000] == "cve_match"            # served from the cache
+    assert by_port[8003] == "cve_lookup_unavailable"  # not cached, cut off
+    assert len(cache.lookups) == 3                  # NVD not asked again
+    assert report.risk_level == "high"              # CRITICAL floor applies

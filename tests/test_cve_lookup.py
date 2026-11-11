@@ -274,16 +274,99 @@ def test_throttle_sleeps_remaining_gap(monkeypatch, _reset_and_capture_sleep):
 
 
 # ---------------------------------------------------------------------------
-# Graceful failure
+# Failure is not "no CVEs" (#20)
+#
+# A lookup that could not be completed must be distinguishable from a
+# lookup that completed and matched nothing: the first raises
+# CveLookupError, the second returns []. Callers must never treat the
+# first as a clean result.
 # ---------------------------------------------------------------------------
 
-def test_http_error_returns_empty_list(monkeypatch):
+_CPE = "cpe:2.3:a:x:x:1:*:*:*:*:*:*:*"
+
+
+def _raising_get(monkeypatch, exc):
     def boom(url, params=None, headers=None, timeout=None):
-        raise requests.exceptions.ConnectionError("network down")
+        raise exc
 
     monkeypatch.setattr(cve_lookup.requests, "get", boom)
 
-    results = cve_lookup.lookup_cves(
-        "x", "1", "cpe:2.3:a:x:x:1:*:*:*:*:*:*:*"
+
+def _status_get(monkeypatch, status):
+    def fake_get(url, params=None, headers=None, timeout=None):
+        return FakeResponse({}, status=status)
+
+    monkeypatch.setattr(cve_lookup.requests, "get", fake_get)
+
+
+def test_successful_lookup_with_no_matches_returns_empty_list(monkeypatch):
+    _patch_get(monkeypatch, _payload())
+    assert cve_lookup.lookup_cves("x", "1", _CPE) == []
+
+
+def test_timeout_raises_lookup_error(monkeypatch):
+    _raising_get(monkeypatch, requests.exceptions.Timeout("read timed out"))
+    with pytest.raises(cve_lookup.CveLookupError) as excinfo:
+        cve_lookup.lookup_cves("x", "1", _CPE)
+    assert "timed out" in str(excinfo.value)
+
+
+def test_connection_error_raises_lookup_error(monkeypatch):
+    _raising_get(
+        monkeypatch, requests.exceptions.ConnectionError("network down")
     )
-    assert results == []
+    with pytest.raises(cve_lookup.CveLookupError):
+        cve_lookup.lookup_cves("x", "1", _CPE)
+
+
+def test_http_server_error_raises_lookup_error(monkeypatch):
+    _status_get(monkeypatch, 503)
+    with pytest.raises(cve_lookup.CveLookupError) as excinfo:
+        cve_lookup.lookup_cves("x", "1", _CPE)
+    assert "503" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_rate_limit_response_raises_lookup_error(monkeypatch, status):
+    # NVD answers 403 when its rate limit is exceeded; 429 is the generic
+    # "too many requests" status.
+    _status_get(monkeypatch, status)
+    with pytest.raises(cve_lookup.CveLookupError) as excinfo:
+        cve_lookup.lookup_cves("x", "1", _CPE)
+    assert "rate limit" in str(excinfo.value)
+
+
+def test_unparseable_response_raises_lookup_error(monkeypatch):
+    class BadJson(FakeResponse):
+        def json(self):
+            raise ValueError("not json")
+
+    monkeypatch.setattr(
+        cve_lookup.requests, "get",
+        lambda url, params=None, headers=None, timeout=None: BadJson({}),
+    )
+    with pytest.raises(cve_lookup.CveLookupError):
+        cve_lookup.lookup_cves("x", "1", _CPE)
+
+
+def test_keyword_path_failure_also_raises(monkeypatch):
+    _raising_get(monkeypatch, requests.exceptions.Timeout("read timed out"))
+    with pytest.raises(cve_lookup.CveLookupError):
+        cve_lookup.lookup_cves("OpenSSH", "8.9p1", None)
+
+
+@pytest.mark.parametrize("body", [
+    {},                                   # no "vulnerabilities" key at all
+    {"message": "Service overloaded"},    # error-shaped body with HTTP 200
+    {"error": "rate limited"},
+    {"vulnerabilities": None},
+    {"vulnerabilities": "oops"},
+    {"vulnerabilities": ["not-an-object"]},
+    {"vulnerabilities": [{"cve": "not-an-object"}]},
+])
+def test_http_200_without_a_valid_result_list_raises(monkeypatch, body):
+    # A 200 whose body is not a real result set is a failed lookup, not
+    # "no CVEs" - otherwise it would be cached as clean for a week.
+    _patch_get(monkeypatch, body)
+    with pytest.raises(cve_lookup.CveLookupError):
+        cve_lookup.lookup_cves("x", "1", _CPE)
