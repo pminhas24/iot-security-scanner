@@ -1,5 +1,9 @@
 # Smoke test: does the exe actually run a scan with no Python installed? (#5)
 
+This file is the technical reference for the two smoke-test scripts. For the
+step-by-step checklist a person follows before a release, see
+[`SMOKE_TEST.md`](SMOKE_TEST.md).
+
 The pass/fail signal is always the scan output -- a device found, a populated
 `vulnerability_report`, valid JSON on disk -- never "PyInstaller exited 0" or
 "the exe launched." Re-run this for every new exe build.
@@ -13,8 +17,13 @@ powershell -File scripts\smoke_test_no_python.ps1
 Strips every PATH entry that resolves `python.exe`/`python3.exe`/`py.exe`,
 unsets `PYTHONHOME`/`PYTHONPATH`, then runs the built exe against 127.0.0.1
 with `-p --vuln-check --dry-run` and checks: exit code 0, JSON written, and
-a populated `vulnerability_report` key in it (proves the paramiko/
-cryptography/bcrypt bundle works, not just that the binary starts).
+a populated `vulnerability_report` key in it (proves the vulnerability
+checker runs in the frozen exe, not just that the binary starts).
+
+Since #19 this no longer proves the paramiko/cryptography/bcrypt bundle
+works: paramiko is imported only when a live SSH credential test runs, and
+a dry run returns before that. The manual step 4.4 in `SMOKE_TEST.md` covers
+it for now; automating it is tracked in #22.
 
 This is fast (seconds) and catches anything that shells out to `python`/`py`
 or otherwise reaches outside the frozen bundle. It does **not** prove the
