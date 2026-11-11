@@ -9,7 +9,7 @@ def test_load_returns_defaults_when_no_file(tmp_path, monkeypatch):
     assert result["scan_depth"] == "full"
     assert result["dry_run"] is False
     assert result["custom_ports"] == ""
-    assert result["enable_cve_lookup"] is False
+    assert result["enable_cve_lookup"] is True  # on by default (#13)
 
 
 def test_save_and_load_enable_cve_lookup(tmp_path, monkeypatch):

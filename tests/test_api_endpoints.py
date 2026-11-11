@@ -220,11 +220,12 @@ def test_scan_passes_dry_run_to_vulnerability_checker(client):
     assert captured.get("vc_kwargs") == {"dry_run": True}
 
 
-def test_scan_without_cve_lookup_passes_no_cache(client):
+def test_scan_with_cve_lookup_switched_off_passes_no_cache(client):
     from unittest.mock import patch
     import sys
 
-    # enable_cve_lookup defaults to False; behavior is unchanged.
+    client.post("/api/settings", json={"enable_cve_lookup": False})
+
     captured = {}
     with patch.dict(sys.modules, _mock_scan_modules(captured)):
         _start_scan_and_wait(client, captured, "vc_kwargs")
@@ -232,17 +233,31 @@ def test_scan_without_cve_lookup_passes_no_cache(client):
     assert "cve_cache" not in captured.get("vc_kwargs", {})
 
 
-def test_scan_with_cve_lookup_passes_cache(client):
+def test_scan_passes_cve_cache_by_default(client):
     from unittest.mock import patch
     import sys
 
-    client.post("/api/settings", json={"enable_cve_lookup": True})
-
+    # No settings saved: CVE lookup is on by default (#13).
     captured = {}
     with patch.dict(sys.modules, _mock_scan_modules(captured)):
         _start_scan_and_wait(client, captured, "vc_kwargs")
 
     assert captured.get("vc_kwargs", {}).get("cve_cache") is not None
+
+
+def test_scan_enables_banner_fingerprinting(client):
+    from unittest.mock import patch
+    import sys
+
+    captured = {}
+    modules = _mock_scan_modules(captured)
+    with patch.dict(sys.modules, modules):
+        _start_scan_and_wait(client, captured, "vc_kwargs")
+
+    # Without fingerprinting the CVE lookup has no product/version (#13).
+    modules["scanner.port_scanner"].PortScanner.assert_called_once_with(
+        fingerprint=True
+    )
 
 
 def test_dashboard_flags_device_whose_cve_lookup_failed(tmp_path, monkeypatch):

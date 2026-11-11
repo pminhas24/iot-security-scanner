@@ -28,6 +28,38 @@ logger = logging.getLogger(__name__)
 DEFAULT_TTL_DAYS = 7
 
 
+class InMemoryCveStore:
+    """
+    A cache store that lives only for the current process.
+
+    Offers the two methods CveCache needs from a DatabaseManager. The CLI
+    uses it when the user did not ask for results to be saved: several
+    devices running the same service still cost one NVD request per scan,
+    without the scanner creating a database file nobody asked for.
+    """
+
+    def __init__(self) -> None:
+        self._rows: dict[str, dict] = {}
+
+    def get_cached_cves(self, cache_key: str) -> Optional[dict]:
+        """Return the stored row for a key, or None."""
+        return self._rows.get(cache_key)
+
+    def upsert_cve_cache(
+        self,
+        cache_key: str,
+        cpe: Optional[str],
+        product: str,
+        version: str,
+        results_json: str,
+    ) -> None:
+        """Store a result, stamped with the current UTC time."""
+        self._rows[cache_key] = {
+            "results_json": results_json,
+            "queried_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+
 class CveCache:
     """DB-backed, TTL'd cache in front of lookup_cves()."""
 
