@@ -53,3 +53,14 @@ def test_empty_banner_returns_none() -> None:
 
 def test_malformed_bytes_do_not_raise() -> None:
     assert identify_service(22, b"\xff\xfe\x00\x9f garbage") is None
+
+
+def test_identifies_the_real_vsftpd_greeting() -> None:
+    # vsftpd wraps its name in parentheses: "220 (vsFTPd 2.3.4)" (#29).
+    assert identify_service(21, b"220 (vsFTPd 2.3.4)\r\n") == ("vsFTPd", "2.3.4")
+    assert identify_service(21, b"220 (vsFTPd 3.0.3)\r\n") == ("vsFTPd", "3.0.3")
+
+
+def test_ftp_greeting_without_a_version_is_still_not_identified() -> None:
+    assert identify_service(21, b"220 (Welcome to my FTP server)\r\n") is None
+    assert identify_service(21, b"220 Microsoft FTP Service\r\n") is None

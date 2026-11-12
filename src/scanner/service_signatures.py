@@ -13,8 +13,9 @@ import re
 _SSH_RE = re.compile(
     r"SSH-[\d.]+-(?P<product>[A-Za-z][\w.]*?)_(?P<version>[\w.\-]+)"
 )
+# The optional "(" is for vsftpd, whose greeting is "220 (vsFTPd 2.3.4)".
 _FTP_RE = re.compile(
-    r"^220[\s\-]+(?P<product>[A-Za-z][\w\-]*)\s+(?P<version>\d[\w.\-]*)",
+    r"^220[\s\-]+\(?(?P<product>[A-Za-z][\w\-]*)\s+(?P<version>\d[\w.\-]*)",
     re.MULTILINE,
 )
 _HTTP_SERVER_RE = re.compile(
