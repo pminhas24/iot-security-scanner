@@ -186,9 +186,20 @@ def _rule(severity, vuln_type="default_credentials"):
 
 def test_cve_contribution_capped_at_30():
     vc = VulnerabilityChecker()
-    # 5 CRITICAL CVEs = 125 uncapped, but capped to 30.
-    score, _ = vc._compute_risk_score([_cve(Severity.CRITICAL) for _ in range(5)])
+    # 5 HIGH CVEs = 75 uncapped, but capped to 30. (HIGH, not CRITICAL: a
+    # CRITICAL finding additionally floors the score at 50 - see
+    # tests/test_risk_scoring.py - which would hide the cap being tested.)
+    score, _ = vc._compute_risk_score([_cve(Severity.HIGH) for _ in range(5)])
     assert score == 30
+
+
+def test_critical_cves_are_capped_then_floored_at_high():
+    vc = VulnerabilityChecker()
+    # 5 CRITICAL CVEs: capped to 30 points, then lifted to the HIGH floor.
+    score, level = vc._compute_risk_score(
+        [_cve(Severity.CRITICAL) for _ in range(5)]
+    )
+    assert (score, level) == (50, "high")
 
 
 def test_rule_based_findings_are_not_capped():
