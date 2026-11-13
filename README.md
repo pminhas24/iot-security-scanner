@@ -95,7 +95,7 @@ Scores are capped at 100. The final score maps to a risk level:
 
 **Context-aware severity:** Severity is not applied uniformly. If a port is expected for the identified device type (e.g., port 554/RTSP on a camera, port 23/Telnet on a router), the severity is downgraded — preventing false inflation of risk scores for properly configured devices. Unexpected dangerous ports on the same device type receive full severity weight.
 
-> **Note:** A device with at least one CRITICAL finding is never rated Low: if its score would put it in the Low band, it is raised to High. (A score already in the Medium band stays Medium.)
+> **Note:** A device with at least one CRITICAL finding is always rated at least High: if its points add up to less than 50, the score is raised to 50. This applies to the number as well as the label, so one critical finding is never diluted by otherwise clean ports. The one exception is a lower-confidence CVE finding (`cve_possible`, see [CVE Lookup](#cve-lookup)), which is not strong enough evidence to rate a device High by itself; a CRITICAL one on a distribution build rates the device at least Medium (score 30).
 
 ---
 
@@ -118,8 +118,9 @@ It is always skipped in a dry run. A dashboard settings file that was saved earl
 
 **How the lookup works**
 
-- NVD is searched by keyword (`<product> <version>`), and only CVEs that list that exact version string are kept, to avoid false matches.
-- At most 5 CVEs are reported per port, most severe first, each as a `cve_match` finding with severity from its CVSS score. CVEs together add at most 30 points to a device's risk score.
+- For software the scanner knows how to name in NVD's catalogue (OpenSSH, Dropbear, Apache httpd, nginx, lighttpd, vsftpd, ProFTPD and about a dozen other embedded web, SSH and FTP servers), it asks NVD which CVEs apply to that exact product and version (a CPE name such as `cpe:2.3:a:openbsd:openssh:8.9:p1`). NVD applies its own version *ranges* ("everything before 9.6"), which is how most CVEs are recorded.
+- For any other product (or a version it cannot translate, or one NVD has no CPE entry for) it falls back to a keyword search (`<product> <version>`) and keeps only CVEs that list that exact version. These results are labelled lower confidence.
+- At most 5 CVEs are reported per port, version matches first and most severe first; a note says how many more NVD lists. Severity comes from the CVSS score. CVEs together add at most 30 points to a device's risk score, of which lower-confidence findings add at most 15.
 - Requests are spaced to respect NVD's limits: about one every 6 seconds, or one every 0.6 seconds with a free [NVD API key](https://nvd.nist.gov/developers/request-an-api-key) set in the `NVD_API_KEY` environment variable.
 - Answers are cached for 7 days so the same service is not looked up twice. The dashboard, and the CLI with `--save-db`, keep the cache in the scan database; otherwise the CLI keeps it only for that run.
 
@@ -129,12 +130,22 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 
 | `CVE check:` line | What it means |
 |---|---|
-| `N service(s) checked, M CVE(s) found` | The lookup ran. The CVEs are listed as `cve_match` findings. |
-| `N service(s) checked, no known CVEs found` | The lookup ran and NVD listed nothing under those exact version numbers. It does **not** mean the device is safe: this is the usual result even for old software, because most CVEs are recorded as version ranges, which the scanner does not match yet. |
-| `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request. Those services were **not** checked. Scan again later. |
+| `N service(s) checked, M CVE(s) may apply` | The lookup ran. The CVEs are listed as `cve_match` or `cve_possible` findings. `(K lower confidence)` is added when some are `cve_possible`. |
+| `N service(s) checked, no known CVEs found` | The lookup ran and NVD listed nothing for those versions. It does **not** prove the device is safe (see [Limits](#limits)). |
+| `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request, or NVD has no record of that exact version (`NVD does not list ...`). Those services were **not** checked. Scan again later; a version NVD does not list will stay unchecked. |
 | `no service version identified on any open port, nothing to look up` | The lookup had nothing to work with. The device was **not** checked against CVEs. |
 | `skipped (dry run)` / `skipped (--no-cve-lookup)` | You turned it off for this run. |
 | `not run - no port scan (add -p)` | `--vuln-check` was used without `-p`. |
+
+**Confidence.** A CVE finding is based on the version number the device announced, nothing more, so it is always worded "may be affected" and never as proof.
+
+| Finding | Wording | Meaning |
+|---|---|---|
+| `cve_match` | `may be affected (based on version)` | NVD's version rules for this product cover the version seen. A CRITICAL one rates the device at least High. |
+| `cve_possible` | `may be affected - <distro> may have backported fixes (based on version)` | The banner shows a distribution build (Ubuntu, Debian, Raspbian, Red Hat and similar; shown as `(Ubuntu build)` next to the port). Distributions fix vulnerabilities without changing the version number, so the device may already be patched. |
+| `cve_possible` | `may be affected (lower confidence: ...)` | Either NVD lists the CVE against every version of the product with no bounds, or the match came from the keyword fallback. |
+
+`cve_possible` findings add at most 15 points and never trigger the "at least High" rule, so a patched Ubuntu machine is not rated High on its version number alone. A CRITICAL match on a distribution build does rate the device at least Medium, because an old, unmaintained Debian or Raspbian device shows the same kind of banner. Check such a device's update status by hand.
 
 A failed lookup also appears as a `cve_lookup_unavailable` finding naming the service, the port and the reason, and the summary at the end of the scan counts the affected devices. It adds nothing to the risk score, so do not read a low score on such a device as a pass. In the dashboard, the device list shows **CVE check incomplete** under the risk badge and the device page lists the finding.
 
@@ -142,8 +153,10 @@ A failed lookup is never cached, so the next scan asks again. After 3 failed loo
 
 ### Limits
 
-- **"No known CVEs found" does not mean "not vulnerable".** Many CVEs are recorded in NVD as a version *range* ("everything before 9.6"). The scanner only keeps CVEs that name the exact version string it saw, so those are missed. In a check against the live database, Apache 2.4.49 and vsFTPd 2.3.4 returned matches, while OpenSSH 7.4, OpenSSH 8.9p1, nginx 1.18.0 and lighttpd 1.4.35 returned none. Expect "no known CVEs found" for most devices until range matching is added ([#28](https://github.com/pminhas24/iot-security-scanner/issues/28)).
-- **Matches can be false alarms on patched systems.** Linux distributions fix vulnerabilities without changing the upstream version number, so `OpenSSH 8.9p1` on an up-to-date Ubuntu can still match CVEs it is no longer affected by. Treat a match as "check this device", not as proof.
+- **"No known CVEs found" does not mean the device is safe.** It means NVD lists nothing for the versions the scanner could read. Software the scanner cannot name in NVD's catalogue is only matched by exact version string, and services that hide their version are not checked at all.
+- **A match is a version comparison, not a test.** The scanner never tries to exploit anything. A device can match a CVE and not be affected (patched by its distribution, or the affected feature is switched off). Treat every match as "check this device".
+- **Distribution builds are only recognised when the banner says so.** Ubuntu and Debian SSH banners and stock web server headers (`Apache/2.4.52 (Ubuntu)`) do; a server configured to hide that detail does not, so a patched distribution build can be reported as an ordinary `cve_match`.
+- **Old software produces long lists.** Checked against the live database on 2026-11-12: Apache 2.4.49 returned 88 CVEs (2 before range matching), OpenSSH 7.4 45 (0), OpenSSH 8.9p1 36 (0), nginx 1.18.0 6 (0), vsFTPd 2.3.4 3 (1), lighttpd 1.4.35 3 (0). Only the 5 most relevant per port are shown.
 - Only services that announce a product and version in their banner can be checked (see above).
 - The dashboard's summary counts treat a device with an unavailable lookup as "low"; only the device list and device page flag it.
 
@@ -350,7 +363,7 @@ python src/cli.py --web --web-port 8080
 
 ## Example Output
 
-**JSON result for a scanned device** (illustrative and abridged — some fields are omitted):
+**JSON result for a scanned device** (illustrative and abridged — some fields are omitted, and four more `cve_match` findings and the `cve_truncated` note for port 80 are left out):
 
 ```json
 {
@@ -361,7 +374,7 @@ python src/cli.py --web --web-port 8080
   "state": "up",
   "port_scan": {
     "open_ports": [
-      { "port": 80, "service": "http", "product": "nginx", "version": "1.18.0", "cpe": null, "is_dangerous": true, "severity": "medium" },
+      { "port": 80, "service": "http", "product": "nginx", "version": "1.18.0", "cpe": "cpe:2.3:a:f5:nginx:1.18.0:*:*:*:*:*:*:*", "distro": "", "is_dangerous": true, "severity": "medium" },
       { "port": 554, "service": "rtsp", "product": "", "version": "", "cpe": null, "is_dangerous": true, "severity": "high" }
     ]
   },
@@ -372,8 +385,8 @@ python src/cli.py --web --web-port 8080
     "classification_confidence": 0.95
   },
   "vulnerability_report": {
-    "risk_score": 11,
-    "risk_level": "low",
+    "risk_score": 41,
+    "risk_level": "medium",
     "vulnerabilities": [
       {
         "type": "dangerous_port",
@@ -388,10 +401,16 @@ python src/cli.py --web --web-port 8080
         "details": "RTSP - camera streaming protocol, often unauthenticated (common for camera devices, downgraded from high)",
         "remediation": "Consider disabling port 554 (rtsp) if not needed. Use encrypted alternatives where possible.",
         "port": 554
+      },
+      {
+        "type": "cve_match",
+        "severity": "high",
+        "details": "CVE-2021-23017: may be affected (based on version): A security issue in nginx resolver was identified, which might allow an attacker ...",
+        "port": 80
       }
     ]
   },
-  "cve_check": "CVE check: 1 service(s) checked, no known CVEs found"
+  "cve_check": "CVE check: 1 service(s) checked, 5 CVE(s) may apply"
 }
 ```
 
@@ -492,7 +511,7 @@ iot-security-scanner/
 - Subnet detection assumes a /24 mask; non-standard CIDRs require manual `-r` input
 - Default credential list covers common IoT defaults only — not a full brute-force tool
 - Service versions are only identified for SSH, FTP and plain-HTTP servers that announce them; services behind TLS are not identified
-- CVE matching is exact-version only: it misses CVEs recorded as version ranges and can flag distribution-patched software (see [CVE Lookup](#cve-lookup))
+- CVE matching compares version numbers only: a match means "may be affected", and distribution-patched software is only recognised when its banner names the distribution (see [CVE Lookup](#cve-lookup))
 - Scans are sequential and slow: about 10 minutes to sweep a /24 before any results
 - SQLite is the only supported database; the `--db-type postgresql` option is known to be broken
 - UPnP/SSDP probing only runs when port 49152, 1900 or 5000 is found open, and none of those are in the default port list — add them with `--ports` to use it
@@ -503,7 +522,7 @@ iot-security-scanner/
 
 ## Future Improvements
 
-- Version-range CVE matching and CPE construction, so CVE lookup is not limited to exact version strings
+- Identify services behind TLS and on non-standard ports, so more of a device can be checked against CVEs
 - Concurrent scanning to cut sweep time
 - MQTT broker interaction testing (unauthenticated subscribe/publish checks)
 - CoAP active probing (`GET /.well-known/core` resource discovery)

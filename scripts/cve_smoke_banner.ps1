@@ -11,9 +11,9 @@
         Server: Apache/2.4.49
 
     The scanner reads that as "Apache 2.4.49", looks it up in the NVD
-    database, and should report CVE-2021-41773. Apache 2.4.49 is used
-    because NVD lists it by exact version, which is what the scanner
-    matches on.
+    database, and should report several CVEs as "may be affected (based
+    on version)". Apache 2.4.49 is used because NVD lists many CVEs for
+    it, including CRITICAL ones.
 
     No real Apache is involved and nothing here is vulnerable: it is a
     text banner and nothing else. The port is not one the scanner tests

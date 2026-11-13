@@ -72,8 +72,9 @@ The first two legs are dry runs, so neither touches the CVE lookup. This
 helper covers it without needing a real out-of-date device: it listens on
 127.0.0.1 only and answers every connection with `Server: Apache/2.4.49`.
 The scanner fingerprints that as Apache 2.4.49, queries the live NVD API
-over HTTPS, and should report CVE-2021-41773. Apache 2.4.49 is used because
-NVD lists it by exact version, which is what the scanner matches on.
+over HTTPS, and should report several `cve_match` findings worded "may be
+affected (based on version)". Apache 2.4.49 is used because NVD lists many
+CVEs for it, including CRITICAL ones, so the device should rate HIGH.
 
 ```powershell
 # window 1

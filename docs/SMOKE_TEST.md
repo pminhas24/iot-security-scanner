@@ -332,10 +332,17 @@ These **are failures**:
   **Pass - all of these:**
 
   - Under `Open Ports` there is a line containing `8022/tcp` and `Apache 2.4.49`.
-  - The line `CVE check: 1 service(s) checked, 2 CVE(s) found` (the number of
-    CVEs may differ if NVD's data has changed; it must be 1 or more).
-  - At least one line containing `cve_match: CVE-2021-41773`.
-  - A `Risk Score` above 0, and `exit code: 0`.
+  - A line `CVE check: 1 service(s) checked, N CVE(s) may apply`, where N is
+    from 1 to 5 (at most 5 are listed per port; expect 5).
+  - At least one line containing `cve_match: CVE-` and the words
+    `may be affected (based on version)`. Which CVEs are listed depends on
+    NVD's data: Apache 2.4.49 matches more than 80 (CVE-2021-41773 is the
+    best known, but it may not be among those listed). Version matches
+    are shown first, most severe first, followed by a line such as
+    `5 of 88 CVEs shown`.
+  - A `Risk Score` of 50 or more, labelled `(HIGH)` or `(CRITICAL)`, and
+    `exit code: 0`. (This relies on NVD rating at least one listed CVE
+    CRITICAL, which it does for Apache 2.4.49 at the time of writing.)
 
   Then stop the helper with Ctrl+C in the second window.
 
@@ -362,14 +369,14 @@ These **are failures**:
   This attempts default-password logins on your devices, as in step 4.4. In
   the results, each device has a `CVE check:` line:
 
-  - `... checked, M CVE(s) found` on an old device (a router, NAS or camera
-    that has not been updated for years) is what a real finding looks like.
-  - `... checked, no known CVEs found` is the most common result and is **not**
-    a failure. The scanner only matches exact version numbers, so it finds
-    nothing for much software that does have known problems (measured:
-    OpenSSH 7.4, OpenSSH 8.9p1, nginx 1.18.0 and lighttpd 1.4.35 all return
-    nothing). This is tracked in
-    [#28](https://github.com/pminhas24/iot-security-scanner/issues/28).
+  - `... checked, M CVE(s) may apply` on an old device (a router, NAS or
+    camera that has not been updated for years) is what a real finding looks
+    like. Lines read `may be affected (based on version)`.
+  - `(K lower confidence)` and lines reading `may have backported fixes` on a
+    device shown as `(Ubuntu build)` or `(Debian build)` are normal for a
+    Linux machine or Raspberry Pi: the device may already be patched.
+  - `... checked, no known CVEs found` is **not** a failure; it is normal for
+    up-to-date software.
   - `no service version identified ...` is also normal for devices that do not
     announce what they run.
   - `INCOMPLETE - lookup unavailable ...` on a machine where step 4.5 passed

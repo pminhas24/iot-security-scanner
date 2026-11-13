@@ -23,7 +23,8 @@ needed, and it does not need administrator rights.
   each open port announces (SSH, FTP and plain-HTTP web servers) and looks it up
   in the public NVD vulnerability database. See
   [Known-vulnerability check](#known-vulnerability-cve-check).
-- **Score each device** from 0 to 100 and label it low, medium, high or critical.
+- **Score each device** from 0 to 100 and label it low, medium, high or critical. A device with any critical finding is
+  rated at least high (lower-confidence CVE findings excepted, see below).
 - **Save results** to a JSON file or a local SQLite database.
 
 **Not in the exe:** the web dashboard. `iot-scanner.exe --web` prints a "not
@@ -100,9 +101,9 @@ that finds nothing is not a clean bill of health (see
 
 | The line says | It means |
 |---|---|
-| `... checked, M CVE(s) found` | Known vulnerabilities were found. They are listed under the device as `cve_match`. |
-| `... checked, no known CVEs found` | The lookup worked and the database listed nothing under those exact version numbers. This is the usual result, even for old software, and does **not** mean the device is safe. |
-| `INCOMPLETE - lookup unavailable ...` | The database could not be reached or was too busy. Those services were **not** checked. Run the scan again later. |
+| `... checked, M CVE(s) may apply` | Known vulnerabilities are recorded for the software version the device announced. They are listed under the device as `cve_match` or `cve_possible`. |
+| `... checked, no known CVEs found` | The lookup worked and the database listed nothing for those versions. It does **not** prove the device is safe. |
+| `INCOMPLETE - lookup unavailable ...` | The database could not be reached, was too busy, or has no record of that exact version. Those services were **not** checked. Run the scan again later (a version the database does not list will stay unchecked). |
 | `no service version identified ...` | The scanner could not tell what software the device runs, so there was nothing to look up. **Not** checked. |
 | `skipped (...)` | You ran with `--dry-run` or `--no-cve-lookup`. |
 | `not run - no port scan (add -p)` | You used `--vuln-check` without `-p`. Add `-p`. |
@@ -112,8 +113,21 @@ If the lookup was unavailable, the device also shows a line beginning
 `CVE lookup unavailable: N device(s)`. A low risk score on such a device is not
 a pass.
 
-A CVE match means "check this device", not proof it is vulnerable: some
-systems fix problems without changing their version number.
+**How sure is a match?** The scanner compares version numbers; it never tries
+to exploit anything. So every finding reads "may be affected":
+
+- `cve_match` - `may be affected (based on version)`: the database's version
+  rules for that software cover the version the device announced. A CRITICAL
+  one rates the device at least HIGH.
+- `cve_possible` - lower confidence. Either the device runs a distribution
+  build (Ubuntu, Debian and similar, shown as `(Ubuntu build)`), which may
+  already be patched without a new version number
+  (`may be affected - Ubuntu may have backported fixes`), or the match is a
+  loose one. These add little to the risk score and never rate a device HIGH
+  by themselves; a CRITICAL one on a distribution build rates it at least MEDIUM.
+
+At most 5 CVEs are listed per port, with a note saying how many more exist.
+Either kind means "check this device", not proof of a problem.
 
 ### Windows SmartScreen
 
@@ -166,11 +180,10 @@ again.
 - **No web dashboard in the exe** (see above).
 - **The known-vulnerability check is partial.** It only covers software that
   announces its name and version: SSH, FTP and plain-HTTP web servers. Anything
-  behind encryption (ports 443 and 8443) is not identified and not checked. It
-  matches exact version numbers only, so it misses vulnerabilities recorded as a
-  range of versions, which is most of them: expect "no known CVEs found" for
-  most devices, including ones running old software. "No known CVEs found"
-  does not mean a device is safe.
+  behind encryption (ports 443 and 8443) is not identified and not checked. A
+  match is a version comparison only, so a patched device can still be
+  listed; distribution builds are only recognised when the banner names the
+  distribution. "No known CVEs found" does not mean a device is safe.
 - **The known-vulnerability check needs internet access.** Without it, devices
   are marked `CVE lookup unavailable` rather than clean.
 - **Scans are slow.** About 10 minutes to find the devices on a /24 network (see
