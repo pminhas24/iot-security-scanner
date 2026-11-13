@@ -84,7 +84,7 @@
 <!-- Vulnerabilities -->
 {% if device.vulnerabilities %}
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-6">
-  <h2 class="text-sm text-gray-400 uppercase tracking-wide mb-4">Vulnerabilities</h2>
+  <h2 class="text-sm text-gray-400 uppercase tracking-wide mb-4">Findings</h2>
   <div class="flex flex-col gap-3">
     {% for vuln in device.vulnerabilities %}
     {% set sev = vuln.severity | default('') | upper %}
@@ -100,10 +100,18 @@
         'MEDIUM':   'bg-yellow-500 text-black',
         'LOW':      'bg-green-700 text-white',
     }.get(sev, 'bg-gray-600 text-white') %}
+    {% set kind = vuln.vuln_type or vuln.type or '—' %}
+    {# CVE findings are version comparisons, not proof: say so in words. #}
+    {% set kind_label = {
+        'cve_match':    'Possible known vulnerability',
+        'cve_possible': 'Possible known vulnerability (lower confidence)',
+        'cve_lookup_unavailable': 'CVE check incomplete',
+        'cve_truncated': 'More CVEs not shown',
+    }.get(kind, kind) %}
     <div class="border-l-4 {{ border }} pl-4 py-2">
       <div class="flex items-center gap-2 mb-1">
         <span class="px-2 py-0.5 rounded text-xs font-bold {{ badge_class }}">{{ sev }}</span>
-        <span class="text-white text-sm font-medium">{{ vuln.vuln_type or vuln.type or '—' }}</span>
+        <span class="text-white text-sm font-medium">{{ kind_label }}</span>
       </div>
       <p class="text-gray-400 text-sm">{{ vuln.description or vuln.details or '—' }}</p>
       {% if vuln.remediation %}

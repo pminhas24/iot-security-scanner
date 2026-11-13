@@ -4,13 +4,12 @@ End-to-end test: real fingerprinting -> real CVE match.
 Every other CVE test fakes out one layer (FakeCache in
 test_vuln_checker_cve.py, a fake lookup_fn in test_cve_cache.py, a stubbed
 'scanner' package everywhere). None of them prove the full chain actually
-works together: PortScanner's opt-in fingerprinting (#7/#8/#9) populates
-PortInfo.product/.version (cpe is always None from fingerprinting — see
-port_scanner.py), VulnerabilityChecker hands those to a real CveCache
+works together: PortScanner's fingerprinting (#7/#8/#9) populates
+PortInfo.product/.version and, for a mapped product such as OpenSSH,
+the CPE name (#28). VulnerabilityChecker hands those to a real CveCache
 backed by a real SQLite DatabaseManager, which calls the real
-cve_lookup.lookup_cves keyword-search fallback (the only path reachable
-from fingerprinted data, since cpe is never set). Only the outbound NVD
-HTTP call is faked.
+cve_lookup.lookup_cves on its CPE path (cpeName + isVulnerable). Only
+the outbound NVD HTTP call is faked.
 """
 
 import os
@@ -56,8 +55,8 @@ class FakeNvdResponse:
 
 
 def _nvd_payload_matching(version: str) -> dict:
-    """One NVD 'cve' whose configurations reference `version`, as required
-    by the keyword-fallback filter in cve_lookup._version_in_configurations.
+    """One NVD 'cve' whose configurations reference `version`, the shape
+    NVD returns for a CVE recorded against one exact version.
     """
     return {
         "vulnerabilities": [{
@@ -103,10 +102,11 @@ def test_fingerprinted_port_produces_real_cve_match(monkeypatch, tmp_path):
     fingerprinted = port_scan.open_ports[0]
     assert fingerprinted.product == "OpenSSH"
     assert fingerprinted.version == "8.9p1"
-    assert fingerprinted.cpe is None  # fingerprinting never sets cpe
+    # OpenSSH is a mapped product, so fingerprinting also builds its CPE.
+    assert fingerprinted.cpe == "cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*"
 
     # 2. Real DB-backed cache, real lookup_cves; only the NVD HTTP call is
-    #    faked, on the keyword-search path (the only one reachable here).
+    #    faked, on the CPE path.
     calls = []
 
     def _fake_get(url, params=None, headers=None, timeout=None):
@@ -127,7 +127,9 @@ def test_fingerprinted_port_produces_real_cve_match(monkeypatch, tmp_path):
     db.disconnect()
 
     assert calls, "expected an NVD lookup to have been made"
-    assert calls[0].get("keywordSearch") == "OpenSSH 8.9p1"
+    # ...and NVD is asked by CPE name, so its version ranges apply (#28).
+    assert calls[0].get("cpeName") == "cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*"
+    assert "isVulnerable" in calls[0]
 
     cve_findings = [v for v in report.vulnerabilities if v.vuln_type == "cve_match"]
     assert len(cve_findings) == 1
@@ -168,7 +170,7 @@ def test_nvd_timeout_shows_unavailable_then_real_match_on_retry(
 
     types_found = [v.vuln_type for v in first.vulnerabilities]
     assert types_found == ["cve_lookup_unavailable"]
-    assert db.get_cached_cves("kw:OpenSSH|8.9p1") is None
+    assert db.get_cached_cves("v2:cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*") is None
 
     # --- Scan 2: NVD is back -------------------------------------------
     cve_lookup._last_request_time = 0.0

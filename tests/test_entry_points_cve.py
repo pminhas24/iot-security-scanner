@@ -40,7 +40,10 @@ from scanner.network_discovery import NetworkDiscovery
 
 TARGET = "10.0.0.5"
 BANNER_PORT = 8022
-BANNER = b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3\r\n"
+BANNER = b"SSH-2.0-OpenSSH_8.9p1\r\n"
+UBUNTU_BANNER = b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6\r\n"
+CPE = "cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*"
+CPE_QUERY = {"cpeName": CPE, "isVulnerable": ""}
 
 
 class _FakeConnection:
@@ -55,8 +58,10 @@ class _FakeConnection:
     def sendall(self, data: bytes) -> None:
         return None
 
+    banner = BANNER
+
     def recv(self, size: int) -> bytes:
-        return BANNER
+        return self.banner
 
 
 class _NvdResponse:
@@ -167,8 +172,9 @@ def test_cli_vuln_check_fingerprints_and_reports_a_cve(
     assert (port["port"], port["product"], port["version"]) == (
         BANNER_PORT, "OpenSSH", "8.9p1"
     )
-    # That product/version reached NVD on the keyword path.
-    assert nvd.calls == [{"keywordSearch": "OpenSSH 8.9p1"}]
+    # That product/version reached NVD as a CPE name, so NVD's own
+    # version ranges decide what applies.
+    assert nvd.calls == [CPE_QUERY]
     # And the match is in both outputs a user sees.
     cves = [f for f in _findings(results) if f["type"] == "cve_match"]
     assert len(cves) == 1
@@ -176,7 +182,12 @@ def test_cli_vuln_check_fingerprints_and_reports_a_cve(
     assert cves[0]["port"] == BANNER_PORT
     assert "CVE-2022-99999" in out
     assert "OpenSSH 8.9p1" in out
-    assert results[0]["vulnerability_report"]["risk_score"] > 0
+    # Worded as a possibility, never as "vulnerable".
+    assert "CVE-2022-99999: may be affected (based on version)" in out
+    assert "vulnerable" not in out.lower()
+    # A CRITICAL version match rates the device HIGH (#26).
+    assert "Risk Score: 50/100 (HIGH)" in out
+    assert results[0]["vulnerability_report"]["risk_level"] == "high"
 
 
 def test_cli_reports_lookup_unavailable_when_nvd_times_out(
@@ -292,13 +303,18 @@ def test_dashboard_scan_fingerprints_and_reports_a_cve(
         device = client.get(f"/api/devices/{TARGET}").get_json()
         page = client.get(f"/device/{TARGET}").get_data(as_text=True)
 
-    assert nvd.calls == [{"keywordSearch": "OpenSSH 8.9p1"}]
+    assert nvd.calls == [CPE_QUERY]
     cves = [
         v for v in device["vulnerabilities"] if v["vuln_type"] == "cve_match"
     ]
     assert len(cves) == 1
     assert "CVE-2022-99999" in cves[0]["details"]
     assert "CVE-2022-99999" in page
+    # The dashboard words it as a possibility too, under a neutral heading.
+    assert "may be affected (based on version)" in page
+    assert "Possible known vulnerability" in page
+    assert "cve_match" not in page
+    assert "vulnerable" not in page.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +326,7 @@ def test_json_output_carries_the_cve_check_status(
 ):
     _, checked = _run_cli(monkeypatch, capsys, tmp_path, "--vuln-check")
     assert checked[0]["cve_check"] == (
-        "CVE check: 1 service(s) checked, 1 CVE(s) found"
+        "CVE check: 1 service(s) checked, 1 CVE(s) may apply"
     )
 
     _, skipped = _run_cli(
@@ -345,3 +361,67 @@ def test_vuln_check_without_port_scan_says_why_nothing_was_checked(
     assert nvd.calls == []
     assert "CVE check: not run - no port scan (add -p)" in out
     assert "no known CVEs found" not in out
+
+
+# ---------------------------------------------------------------------------
+# Confidence labels reach the user (#28)
+# ---------------------------------------------------------------------------
+
+def test_cli_distro_build_is_reported_as_possibly_patched_and_not_rated_high(
+    monkeypatch, capsys, tmp_path, fake_network, nvd
+):
+    monkeypatch.setattr(_FakeConnection, "banner", UBUNTU_BANNER)
+
+    out, results = _run_cli(monkeypatch, capsys, tmp_path, "--vuln-check")
+
+    port = results[0]["port_scan"]["open_ports"][0]
+    assert port["distro"] == "Ubuntu"
+    assert "OpenSSH 8.9p1 (Ubuntu build)" in out
+
+    finding = _findings(results)[0]
+    assert finding["type"] == "cve_possible"
+    assert (
+        "CVE-2022-99999: may be affected - Ubuntu may have backported fixes "
+        "(based on version)"
+    ) in finding["details"]
+    assert "CVE check: 1 service(s) checked, 1 CVE(s) may apply "\
+        "(1 lower confidence)" in out
+    # The same CRITICAL CVE that rates an upstream build HIGH rates a
+    # possibly-patched distro build MEDIUM: not HIGH, but never "low".
+    assert results[0]["vulnerability_report"]["risk_level"] == "medium"
+    assert "vulnerable" not in out.lower()
+
+
+def test_cli_unmapped_product_uses_keyword_search_labelled_lower_confidence(
+    monkeypatch, capsys, tmp_path, fake_network, nvd
+):
+    monkeypatch.setattr(
+        _FakeConnection, "banner", b"Server: SomeCameraHttpd/3.1\r\n"
+    )
+    monkeypatch.setattr(
+        requests, "get",
+        lambda url, params=None, headers=None, timeout=None: (
+            nvd.calls.append(dict(params or {})) or _NvdResponse(
+                {"vulnerabilities": [{"cve": {
+                    "id": "CVE-2019-11111",
+                    "descriptions": [{"lang": "en", "value": "Overflow."}],
+                    "metrics": {"cvssMetricV31": [
+                        {"cvssData": {"baseScore": 7.5}}]},
+                    "configurations": [{"nodes": [{"cpeMatch": [{
+                        "criteria":
+                            "cpe:2.3:a:somecam:httpd:3.1:*:*:*:*:*:*:*",
+                        "vulnerable": True,
+                    }]}]}],
+                }}]}
+            )
+        ),
+    )
+
+    out, results = _run_cli(monkeypatch, capsys, tmp_path, "--vuln-check")
+
+    assert nvd.calls == [{"keywordSearch": "SomeCameraHttpd 3.1"}]
+    finding = _findings(results)[0]
+    assert finding["type"] == "cve_possible"
+    assert "lower confidence" in finding["details"]
+    assert "product name and version text only" in finding["details"]
+    assert "(1 lower confidence)" in out

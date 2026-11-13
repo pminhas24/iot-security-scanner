@@ -6,8 +6,8 @@ scans don't re-query NVD for the same service. The cache key mirrors how
 lookup_cves chooses its query path, so a hit corresponds exactly to what
 would otherwise be queried:
 
-- CPE present  -> key = the CPE string
-- CPE absent   -> key = "kw:<product>|<version>"
+- CPE present  -> key = "v2:<cpe>"
+- CPE absent   -> key = "v2:kw:<product>|<version>"
 
 A cached row is reused only while it is within the TTL (default 7 days);
 an absent or stale row is treated the same — a miss that triggers a fresh
@@ -135,10 +135,13 @@ class CveCache:
     def _cache_key(
         product: str, version: str, cpe: Optional[str]
     ) -> Optional[str]:
+        # The "v2:" prefix retires rows written before version-range
+        # matching (#28): those hold exact-version keyword results in the
+        # old wording, and must not be served as answers to the new query.
         if cpe:
-            return cpe
+            return f"v2:{cpe}"
         if product and version:
-            return f"kw:{product}|{version}"
+            return f"v2:kw:{product}|{version}"
         return None
 
     def _is_fresh(self, queried_at: Optional[str]) -> bool:

@@ -54,6 +54,10 @@ class PortInfo:
     is_dangerous: bool = False
     danger_reason: str = ""
     severity: Severity = Severity.INFO
+    # Distribution the banner says packaged this software ("Ubuntu",
+    # "Debian", ...), or "". Distro builds may carry backported security
+    # fixes, so version-based CVE matches against them are weaker.
+    distro: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -63,6 +67,7 @@ class PortInfo:
             "product": self.product,
             "version": self.version,
             "cpe": self.cpe,
+            "distro": self.distro,
             "is_dangerous": self.is_dangerous,
             "danger_reason": self.danger_reason,
             "severity": self.severity.value,

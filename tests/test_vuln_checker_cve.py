@@ -355,3 +355,157 @@ def test_cached_cves_are_still_reported_after_the_cut_off():
     assert by_port[8003] == "cve_lookup_unavailable"  # not cached, cut off
     assert len(cache.lookups) == 3                  # NVD not asked again
     assert report.risk_level == "high"              # CRITICAL floor applies
+
+
+# ---------------------------------------------------------------------------
+# Confidence: version match vs lower confidence vs distro build (#28)
+# ---------------------------------------------------------------------------
+
+from scanner.cve_lookup import (  # noqa: E402
+    LABEL_ALL_VERSIONS,
+    LABEL_VERSION,
+)
+
+
+def _version_match(cve_id="CVE-2023-0001", severity=Severity.HIGH):
+    return VulnerabilityDetail(
+        vuln_type="cve_match", severity=severity,
+        details=f"{cve_id}: {LABEL_VERSION}: description", port=None,
+    )
+
+
+def _all_versions_match(cve_id="CVE-2008-3844", severity=Severity.CRITICAL):
+    return VulnerabilityDetail(
+        vuln_type="cve_possible", severity=severity,
+        details=f"{cve_id}: {LABEL_ALL_VERSIONS}: description", port=None,
+    )
+
+
+def _ssh_port(distro=""):
+    return PortInfo(
+        port=8000, service="unknown", product="OpenSSH", version="8.9p1",
+        cpe="cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*", distro=distro,
+    )
+
+
+def test_upstream_build_keeps_version_matches_as_cve_match():
+    vc = VulnerabilityChecker(cve_cache=FakeCache([_version_match()]))
+
+    report = vc.check(_device(), _port_scan(_ssh_port()), None)
+
+    finding = report.vulnerabilities[0]
+    assert finding.vuln_type == "cve_match"
+    assert "may be affected (based on version)" in finding.details
+
+
+def test_distro_build_downgrades_version_matches_and_says_why():
+    vc = VulnerabilityChecker(cve_cache=FakeCache([_version_match()]))
+
+    report = vc.check(_device(), _port_scan(_ssh_port(distro="Ubuntu")), None)
+
+    finding = report.vulnerabilities[0]
+    assert finding.vuln_type == "cve_possible"
+    assert finding.details.startswith(
+        "CVE-2023-0001: may be affected - Ubuntu may have backported fixes "
+        "(based on version): "
+    )
+    assert "vulnerable" not in finding.details.lower()
+
+
+def test_distro_build_leaves_already_lower_confidence_findings_alone():
+    vc = VulnerabilityChecker(cve_cache=FakeCache([_all_versions_match()]))
+
+    report = vc.check(_device(), _port_scan(_ssh_port(distro="Debian")), None)
+
+    finding = report.vulnerabilities[0]
+    assert finding.vuln_type == "cve_possible"
+    assert LABEL_ALL_VERSIONS in finding.details
+
+
+def test_version_matches_are_listed_before_lower_confidence_ones():
+    # A CRITICAL "every version" match must not push real version matches
+    # out of the five that are shown.
+    results = [_all_versions_match(f"CVE-ALL-{i}") for i in range(4)] + [
+        _version_match(f"CVE-VER-{i}", Severity.MEDIUM) for i in range(4)
+    ]
+    vc = VulnerabilityChecker(cve_cache=FakeCache(results))
+
+    report = vc.check(_device(), _port_scan(_ssh_port()), None)
+
+    shown = [v for v in report.vulnerabilities if v.vuln_type.startswith("cve_")
+             and v.vuln_type != "cve_truncated"]
+    assert [v.vuln_type for v in shown] == ["cve_match"] * 4 + ["cve_possible"]
+    note = [v for v in report.vulnerabilities if v.vuln_type == "cve_truncated"]
+    assert len(note) == 1 and "5 of 8" in note[0].details
+
+
+def test_lower_confidence_critical_does_not_trigger_the_critical_floor():
+    # Otherwise CVE-2008-3844 alone would rate every OpenSSH device HIGH.
+    vc = VulnerabilityChecker(cve_cache=FakeCache([_all_versions_match()]))
+
+    report = vc.check(_device(), _port_scan(_ssh_port()), None)
+
+    assert report.risk_level == "low"
+    assert 0 < report.risk_score < 30
+
+
+def test_distro_build_with_critical_version_matches_is_not_rated_high():
+    # A fully patched Ubuntu server must not be rated HIGH on its banner,
+    # but an end-of-life Raspbian carries the same tag, so not "low"
+    # either: CRITICAL version matches on a distro build rate MEDIUM.
+    results = [_version_match(f"CVE-{i}", Severity.CRITICAL) for i in range(5)]
+    vc = VulnerabilityChecker(cve_cache=FakeCache(results))
+
+    report = vc.check(_device(), _port_scan(_ssh_port(distro="Ubuntu")), None)
+
+    assert all(v.vuln_type == "cve_possible" for v in report.vulnerabilities)
+    assert report.risk_level == "medium"
+    assert report.risk_score == VulnerabilityChecker.MEDIUM_BAND_MIN
+
+
+def test_distro_build_without_critical_matches_keeps_the_low_cap():
+    results = [_version_match(f"CVE-{i}", Severity.HIGH) for i in range(5)]
+    vc = VulnerabilityChecker(cve_cache=FakeCache(results))
+
+    report = vc.check(_device(), _port_scan(_ssh_port(distro="Debian")), None)
+
+    assert report.risk_level == "low"
+    assert report.risk_score == VulnerabilityChecker.CVE_POSSIBLE_SCORE_CAP
+
+
+def test_version_nvd_does_not_list_is_unchecked_and_not_an_outage():
+    # NVD answered every time; it just has no record of these versions.
+    # Each service is reported as not checked (never clean), and the
+    # scan keeps asking: this is not the three-failures-in-a-row outage.
+    from scanner.cve_lookup import CveNotListedError
+
+    class NotListed:
+        def __init__(self):
+            self.calls = 0
+
+        def get_or_lookup(self, product, version, cpe):
+            self.calls += 1
+            raise CveNotListedError("NVD does not list thing 1.0", 404)
+
+    cache = NotListed()
+    vc = VulnerabilityChecker(cve_cache=cache)
+    ports = [_versioned(p) for p in (8000, 8001, 8002, 8003, 8004)]
+    port_scan = PortScanResult(
+        ip_address="192.168.1.10", open_ports=ports, dangerous_ports=[],
+    )
+
+    report = vc.check(_device(), port_scan, None)
+
+    assert cache.calls == 5
+    kinds = [v.vuln_type for v in report.vulnerabilities]
+    assert kinds == ["cve_lookup_unavailable"] * 5
+    assert all("does not list" in v.details for v in report.vulnerabilities)
+
+
+def test_lower_confidence_findings_share_the_overall_cve_cap():
+    vc = VulnerabilityChecker()
+    findings = [_version_match(f"V{i}", Severity.HIGH) for i in range(3)] + [
+        _all_versions_match(f"A{i}", Severity.HIGH) for i in range(3)
+    ]
+    score, level = vc._compute_risk_score(findings)
+    assert (score, level) == (30, "medium")  # never more than 30 from CVEs

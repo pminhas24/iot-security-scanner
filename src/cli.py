@@ -104,8 +104,8 @@ Examples:
         action="store_true",
         help=(
             "Enable vulnerability detection: default credentials, dangerous "
-            "ports, and known CVEs. Also identifies service versions from "
-            "banners and looks them up in the NVD CVE database"
+            "ports, and known CVEs that may apply. Also identifies service "
+            "versions from banners and looks them up in the NVD CVE database"
         ),
     )
     phase4.add_argument(
@@ -469,10 +469,11 @@ def _open_cve_cache(
     return CveCache(InMemoryCveStore()), None
 
 
-def _cve_counts(result: DeviceScanResult) -> tuple[int, int, int]:
+def _cve_counts(result: DeviceScanResult) -> tuple[int, int, int, int]:
     """
-    Count, for one device: (services that could be looked up, CVE matches,
-    services whose lookup did not complete).
+    Count, for one device: (services that could be looked up, CVE findings
+    of either confidence, services whose lookup did not complete, how many
+    of the CVE findings are lower confidence).
     """
     identified = 0
     if result.port_scan:
@@ -480,24 +481,33 @@ def _cve_counts(result: DeviceScanResult) -> tuple[int, int, int]:
             1 for p in result.port_scan.open_ports
             if p.cpe or (p.product and p.version)
         )
-    matches = unavailable = 0
+    matches = unavailable = possible = 0
     if result.vulnerability_report:
         for v in result.vulnerability_report.vulnerabilities:
             if v.vuln_type == "cve_match":
                 matches += 1
+            elif v.vuln_type == "cve_possible":
+                matches += 1
+                possible += 1
             elif v.vuln_type == "cve_lookup_unavailable":
                 unavailable += 1
-    return identified, matches, unavailable
+    return identified, matches, unavailable, possible
 
 
 def _cve_check_line(result: DeviceScanResult, cve_status: str) -> str:
     """
     One line saying what the CVE check did for a device, so that "checked,
     nothing found" can never be confused with "could not check".
+
+    A match is on the version number only, so the wording is "may apply",
+    never that the device is vulnerable.
     """
     if cve_status != "on":
         return f"CVE check: {cve_status}"
-    identified, matches, unavailable = _cve_counts(result)
+    identified, matches, unavailable, possible = _cve_counts(result)
+    listed = f"{matches} CVE(s) may apply"
+    if possible:
+        listed += f" ({possible} lower confidence)"
     if identified == 0:
         return ("CVE check: no service version identified on any open port, "
                 "nothing to look up")
@@ -505,9 +515,9 @@ def _cve_check_line(result: DeviceScanResult, cve_status: str) -> str:
     if unavailable:
         return (f"CVE check: INCOMPLETE - lookup unavailable for "
                 f"{unavailable} of {identified} service(s), "
-                f"{matches} CVE(s) found in the rest")
+                f"{listed} in the rest")
     if matches:
-        return f"CVE check: {checked} service(s) checked, {matches} CVE(s) found"
+        return f"CVE check: {checked} service(s) checked, {listed}"
     return f"CVE check: {checked} service(s) checked, no known CVEs found"
 
 
@@ -542,6 +552,8 @@ def _print_results(
             for p in r.port_scan.open_ports:
                 danger_flag = " [DANGEROUS]" if p.is_dangerous else ""
                 svc = f"{p.product} {p.version}".strip() or p.service
+                if p.distro:
+                    svc += f" ({p.distro} build)"
                 print(f"    {p.port}/tcp  {p.service:<12} {svc}{danger_flag}")
             if r.port_scan.dangerous_ports:
                 print(f"  *** {len(r.port_scan.dangerous_ports)} dangerous port(s) detected ***")

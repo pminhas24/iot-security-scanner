@@ -162,7 +162,37 @@ def test_fingerprint_enabled_populates_product_and_version() -> None:
 
     assert port.product == "OpenSSH"
     assert port.version == "8.9p1"
-    assert port.cpe is None
+    # A recognised, mapped product also gets the CPE name the CVE lookup
+    # asks NVD about (#28), and no distro tag for an upstream banner.
+    assert port.cpe == "cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*"
+    assert port.distro == ""
+
+
+def test_fingerprint_records_a_distribution_build() -> None:
+    scanner = PortScanner(
+        probe=_scanner_with_open({22})._probe,
+        fingerprint=True,
+        read_banner=lambda ip, port, timeout:
+            b"SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6\r\n",
+    )
+    port = scanner.scan_device("192.168.1.50", ports=[22]).open_ports[0]
+
+    assert (port.product, port.version) == ("OpenSSH", "8.9p1")
+    assert port.distro == "Ubuntu"
+    assert port.to_dict()["distro"] == "Ubuntu"
+
+
+def test_fingerprinted_but_unmapped_product_has_no_cpe() -> None:
+    scanner = PortScanner(
+        probe=_scanner_with_open({80})._probe,
+        fingerprint=True,
+        read_banner=lambda ip, port, timeout:
+            b"HTTP/1.0 200 OK\r\nServer: SomeCameraHttpd/3.1\r\n\r\n",
+    )
+    port = scanner.scan_device("192.168.1.50", ports=[80]).open_ports[0]
+
+    assert (port.product, port.version) == ("SomeCameraHttpd", "3.1")
+    assert port.cpe is None  # the lookup falls back to a keyword search
 
 
 def test_fingerprint_enabled_unrecognized_banner_leaves_product_version_empty() -> None:

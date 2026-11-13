@@ -45,3 +45,58 @@ def identify_service(port: int, banner: bytes) -> tuple[str, str] | None:
         if match:
             return match.group("product"), match.group("version")
     return None
+
+
+# Distributions that ship their own patched builds of server software.
+# Canonical name -> pattern that recognises it in a banner line.
+_DISTROS: tuple[tuple[str, re.Pattern], ...] = tuple(
+    (name, re.compile(pattern, re.IGNORECASE))
+    for name, pattern in (
+        ("Ubuntu", r"\bubuntu"),
+        ("Raspbian", r"\braspbian"),
+        ("Debian", r"\bdebian|\bdeb\d+u\d+"),
+        ("Red Hat", r"\bred hat\b|\brhel"),
+        ("CentOS", r"\bcentos"),
+        ("Rocky Linux", r"\brocky"),
+        ("AlmaLinux", r"\balmalinux"),
+        ("Fedora", r"\bfedora"),
+        ("SUSE", r"\bsuse"),
+        ("Amazon Linux", r"\bamazon linux|\bamzn"),
+        ("Oracle Linux", r"\boracle linux"),
+        ("Alpine", r"\balpine"),
+        ("FreeBSD", r"\bfreebsd"),
+    )
+)
+
+# Only the line that announces the software is trusted to say how it was
+# packaged: the SSH identification string, the FTP greeting, or the HTTP
+# Server header. A distro name elsewhere (a default web page's HTML, say)
+# says nothing about the build.
+_BANNER_LINE_RE = re.compile(r"^(?:SSH-|220[\s\-]|Server:)", re.IGNORECASE)
+
+
+def detect_distro(banner: bytes) -> str:
+    """
+    Name the Linux/BSD distribution a banner says the software was
+    packaged by, or "" if it does not say.
+
+    Distributions backport security fixes without changing the upstream
+    version number, so a version-based CVE match against a distro build
+    ("OpenSSH_8.9p1 Ubuntu-3ubuntu0.6") is weaker evidence than the same
+    match against an upstream build.
+
+    Args:
+        banner: Raw bytes as read by tcp_probe.read_banner.
+
+    Returns:
+        A distribution name such as "Ubuntu" or "Debian", else "". Never
+        raises.
+    """
+    text = banner.decode("utf-8", errors="replace")
+    for line in text.splitlines():
+        if not _BANNER_LINE_RE.match(line.strip()):
+            continue
+        for name, pattern in _DISTROS:
+            if pattern.search(line):
+                return name
+    return ""
