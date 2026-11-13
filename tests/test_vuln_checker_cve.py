@@ -49,6 +49,7 @@ class FakeCache:
             VulnerabilityDetail(
                 vuln_type=v.vuln_type, severity=v.severity,
                 details=v.details, remediation=v.remediation, port=None,
+                cvss_score=v.cvss_score,
             )
             for v in self._results
         ]
@@ -509,3 +510,71 @@ def test_lower_confidence_findings_share_the_overall_cve_cap():
     ]
     score, level = vc._compute_risk_score(findings)
     assert (score, level) == (30, "medium")  # never more than 30 from CVEs
+
+
+# ---------------------------------------------------------------------------
+# Per-port cap: the most severe are the ones shown
+# ---------------------------------------------------------------------------
+
+def _scored(cve_id, score, severity, vuln_type="cve_match"):
+    return VulnerabilityDetail(
+        vuln_type=vuln_type, severity=severity,
+        details=f"{cve_id}: {LABEL_VERSION}: description", port=None,
+        cvss_score=score,
+    )
+
+
+def test_shown_cves_are_the_highest_cvss_in_descending_order():
+    # 8 matches of mixed severity, deliberately out of order, including
+    # three CRITICALs whose order only the CVSS score can settle.
+    results = [
+        _scored("CVE-H75", 7.5, Severity.HIGH),
+        _scored("CVE-C98", 9.8, Severity.CRITICAL),
+        _scored("CVE-M50", 5.0, Severity.MEDIUM),
+        _scored("CVE-C91", 9.1, Severity.CRITICAL),
+        _scored("CVE-L20", 2.0, Severity.LOW),
+        _scored("CVE-H88", 8.8, Severity.HIGH),
+        _scored("CVE-C100", 10.0, Severity.CRITICAL),
+        _scored("CVE-H70", 7.0, Severity.HIGH),
+    ]
+    vc = VulnerabilityChecker(cve_cache=FakeCache(results))
+
+    report = vc.check(_device(), _port_scan(_ssh_port()), None)
+
+    shown = [v for v in report.vulnerabilities if v.vuln_type == "cve_match"]
+    assert [v.details.split(":")[0] for v in shown] == [
+        "CVE-C100", "CVE-C98", "CVE-C91", "CVE-H88", "CVE-H75",
+    ]
+    assert [v.cvss_score for v in shown] == [10.0, 9.8, 9.1, 8.8, 7.5]
+
+    note = [v for v in report.vulnerabilities if v.vuln_type == "cve_truncated"]
+    assert len(note) == 1
+    assert note[0].details.startswith("+3 more")
+    assert "5 of 8 CVEs shown" in note[0].details
+
+
+def test_no_more_note_when_nothing_is_truncated():
+    results = [_scored(f"CVE-{i}", 9.0 - i, Severity.HIGH) for i in range(5)]
+    vc = VulnerabilityChecker(cve_cache=FakeCache(results))
+
+    report = vc.check(_device(), _port_scan(_ssh_port()), None)
+
+    assert not any("more" in v.details for v in report.vulnerabilities)
+    assert len(report.vulnerabilities) == 5
+
+
+def test_findings_without_a_cvss_score_sort_by_severity_band():
+    # Rows cached before the score was stored have none; they must still
+    # sort CRITICAL first and never crash the comparison.
+    results = [
+        _scored("CVE-OLD-HIGH", None, Severity.HIGH),
+        _scored("CVE-NEW-HIGH", 8.0, Severity.HIGH),
+        _scored("CVE-OLD-CRIT", None, Severity.CRITICAL),
+    ]
+    vc = VulnerabilityChecker(cve_cache=FakeCache(results))
+
+    report = vc.check(_device(), _port_scan(_ssh_port()), None)
+
+    assert [v.details.split(":")[0] for v in report.vulnerabilities] == [
+        "CVE-OLD-CRIT", "CVE-NEW-HIGH", "CVE-OLD-HIGH",
+    ]

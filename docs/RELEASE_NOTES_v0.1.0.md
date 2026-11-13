@@ -101,7 +101,7 @@ that finds nothing is not a clean bill of health (see
 
 | The line says | It means |
 |---|---|
-| `... checked, M CVE(s) may apply` | Known vulnerabilities are recorded for the software version the device announced. They are listed under the device as `cve_match` or `cve_possible`. |
+| `... checked, may be affected by M CVE(s)` | Known vulnerabilities are recorded for the software version the device announced. They are listed under the device as `cve_match` or `cve_possible`. |
 | `... checked, no known CVEs found` | The lookup worked and the database listed nothing for those versions. It does **not** prove the device is safe. |
 | `INCOMPLETE - lookup unavailable ...` | The database could not be reached, was too busy, or has no record of that exact version. Those services were **not** checked. Run the scan again later (a version the database does not list will stay unchecked). |
 | `no service version identified ...` | The scanner could not tell what software the device runs, so there was nothing to look up. **Not** checked. |
@@ -124,9 +124,11 @@ to exploit anything. So every finding reads "may be affected":
   already be patched without a new version number
   (`may be affected - Ubuntu may have backported fixes`), or the match is a
   loose one. These add little to the risk score and never rate a device HIGH
-  by themselves; a CRITICAL one on a distribution build rates it at least MEDIUM.
+  by themselves; a CRITICAL version match on a distribution build rates it at least MEDIUM.
 
-At most 5 CVEs are listed per port, with a note saying how many more exist.
+At most 5 CVEs are listed per port (version matches before lower-confidence
+ones, then the most severe first), with a `+N more`
+note saying how many others exist.
 Either kind means "check this device", not proof of a problem.
 
 ### Windows SmartScreen

@@ -5,6 +5,7 @@ Defines dataclasses used across all scanner modules. Each phase adds
 its own dataclass; the composite DeviceScanResult aggregates them all.
 """
 
+import math
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
@@ -120,6 +121,20 @@ class DeviceFingerprint:
 # Phase 4: Vulnerability Detection
 # ---------------------------------------------------------------------------
 
+def valid_cvss(score: object) -> Optional[float]:
+    """
+    Return score as a float if it is a real CVSS base score (0-10), else
+    None. Guards the ordering of CVE findings against NaN, infinities,
+    booleans and out-of-range values from a corrupted cache row or a
+    malformed NVD record.
+    """
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return None
+    if not math.isfinite(score) or not 0 <= score <= 10:
+        return None
+    return float(score)
+
+
 @dataclass
 class VulnerabilityDetail:
     """A single vulnerability finding."""
@@ -128,6 +143,8 @@ class VulnerabilityDetail:
     details: str = ""
     remediation: str = ""
     port: Optional[int] = None
+    # CVSS base score for CVE findings (used to order them), else None.
+    cvss_score: Optional[float] = None
 
     def to_dict(self) -> dict:
         return {
@@ -136,6 +153,7 @@ class VulnerabilityDetail:
             "details": self.details,
             "remediation": self.remediation,
             "port": self.port,
+            "cvss_score": self.cvss_score,
         }
 
 

@@ -104,8 +104,9 @@ Examples:
         action="store_true",
         help=(
             "Enable vulnerability detection: default credentials, dangerous "
-            "ports, and known CVEs that may apply. Also identifies service "
-            "versions from banners and looks them up in the NVD CVE database"
+            "ports, and known CVEs a device may be affected by. Also identifies "
+            "service versions from banners and looks them up in the NVD CVE "
+            "database"
         ),
     )
     phase4.add_argument(
@@ -499,13 +500,13 @@ def _cve_check_line(result: DeviceScanResult, cve_status: str) -> str:
     One line saying what the CVE check did for a device, so that "checked,
     nothing found" can never be confused with "could not check".
 
-    A match is on the version number only, so the wording is "may apply",
-    never that the device is vulnerable.
+    A match is on the version number only, so the wording is "may be
+    affected", never that the device is vulnerable.
     """
     if cve_status != "on":
         return f"CVE check: {cve_status}"
     identified, matches, unavailable, possible = _cve_counts(result)
-    listed = f"{matches} CVE(s) may apply"
+    listed = f"may be affected by {matches} CVE(s)"
     if possible:
         listed += f" ({possible} lower confidence)"
     if identified == 0:
@@ -564,7 +565,7 @@ def _print_results(
             print(f"  Risk Score: {vr.risk_score}/100 ({vr.risk_level.upper()})")
             print(f"  {_cve_check_line(r, cve_status)}")
             if vr.vulnerabilities:
-                print(f"  Vulnerabilities ({len(vr.vulnerabilities)}):")
+                print(f"  Findings ({len(vr.vulnerabilities)}):")
                 for v in vr.vulnerabilities:
                     print(f"    [{v.severity.value.upper()}] {v.vuln_type}: {v.details}")
 

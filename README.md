@@ -95,7 +95,7 @@ Scores are capped at 100. The final score maps to a risk level:
 
 **Context-aware severity:** Severity is not applied uniformly. If a port is expected for the identified device type (e.g., port 554/RTSP on a camera, port 23/Telnet on a router), the severity is downgraded — preventing false inflation of risk scores for properly configured devices. Unexpected dangerous ports on the same device type receive full severity weight.
 
-> **Note:** A device with at least one CRITICAL finding is always rated at least High: if its points add up to less than 50, the score is raised to 50. This applies to the number as well as the label, so one critical finding is never diluted by otherwise clean ports. The one exception is a lower-confidence CVE finding (`cve_possible`, see [CVE Lookup](#cve-lookup)), which is not strong enough evidence to rate a device High by itself; a CRITICAL one on a distribution build rates the device at least Medium (score 30).
+> **Note:** A device with at least one CRITICAL finding is always rated at least High: if its points add up to less than 50, the score is raised to 50. This applies to the number as well as the label, so one critical finding is never diluted by otherwise clean ports. The one exception is a lower-confidence CVE finding (`cve_possible`, see [CVE Lookup](#cve-lookup)), which is not strong enough evidence to rate a device High by itself; a CRITICAL version match on a distribution build rates the device at least Medium (score 30).
 
 ---
 
@@ -120,7 +120,7 @@ It is always skipped in a dry run. A dashboard settings file that was saved earl
 
 - For software the scanner knows how to name in NVD's catalogue (OpenSSH, Dropbear, Apache httpd, nginx, lighttpd, vsftpd, ProFTPD and about a dozen other embedded web, SSH and FTP servers), it asks NVD which CVEs apply to that exact product and version (a CPE name such as `cpe:2.3:a:openbsd:openssh:8.9:p1`). NVD applies its own version *ranges* ("everything before 9.6"), which is how most CVEs are recorded.
 - For any other product (or a version it cannot translate, or one NVD has no CPE entry for) it falls back to a keyword search (`<product> <version>`) and keeps only CVEs that list that exact version. These results are labelled lower confidence.
-- At most 5 CVEs are reported per port, version matches first and most severe first; a note says how many more NVD lists. Severity comes from the CVSS score. CVEs together add at most 30 points to a device's risk score, of which lower-confidence findings add at most 15.
+- At most 5 CVEs are reported per port, version matches first, then CRITICAL before HIGH and highest CVSS score first; a `+N more` note says how many more NVD lists. Severity comes from the CVSS score. CVEs together add at most 30 points to a device's risk score, of which lower-confidence findings add at most 15.
 - Requests are spaced to respect NVD's limits: about one every 6 seconds, or one every 0.6 seconds with a free [NVD API key](https://nvd.nist.gov/developers/request-an-api-key) set in the `NVD_API_KEY` environment variable.
 - Answers are cached for 7 days so the same service is not looked up twice. The dashboard, and the CLI with `--save-db`, keep the cache in the scan database; otherwise the CLI keeps it only for that run.
 
@@ -130,7 +130,7 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 
 | `CVE check:` line | What it means |
 |---|---|
-| `N service(s) checked, M CVE(s) may apply` | The lookup ran. The CVEs are listed as `cve_match` or `cve_possible` findings. `(K lower confidence)` is added when some are `cve_possible`. |
+| `N service(s) checked, may be affected by M CVE(s)` | The lookup ran. The CVEs are listed as `cve_match` or `cve_possible` findings. `(K lower confidence)` is added when some are `cve_possible`. |
 | `N service(s) checked, no known CVEs found` | The lookup ran and NVD listed nothing for those versions. It does **not** prove the device is safe (see [Limits](#limits)). |
 | `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request, or NVD has no record of that exact version (`NVD does not list ...`). Those services were **not** checked. Scan again later; a version NVD does not list will stay unchecked. |
 | `no service version identified on any open port, nothing to look up` | The lookup had nothing to work with. The device was **not** checked against CVEs. |
@@ -410,7 +410,7 @@ python src/cli.py --web --web-port 8080
       }
     ]
   },
-  "cve_check": "CVE check: 1 service(s) checked, 5 CVE(s) may apply"
+  "cve_check": "CVE check: 1 service(s) checked, may be affected by 5 CVE(s)"
 }
 ```
 

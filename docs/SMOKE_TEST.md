@@ -332,14 +332,14 @@ These **are failures**:
   **Pass - all of these:**
 
   - Under `Open Ports` there is a line containing `8022/tcp` and `Apache 2.4.49`.
-  - A line `CVE check: 1 service(s) checked, N CVE(s) may apply`, where N is
-    from 1 to 5 (at most 5 are listed per port; expect 5).
+  - A line `CVE check: 1 service(s) checked, may be affected by N CVE(s)`,
+    where N is from 1 to 5 (at most 5 are listed per port; expect 5).
   - At least one line containing `cve_match: CVE-` and the words
     `may be affected (based on version)`. Which CVEs are listed depends on
     NVD's data: Apache 2.4.49 matches more than 80 (CVE-2021-41773 is the
     best known, but it may not be among those listed). Version matches
     are shown first, most severe first, followed by a line such as
-    `5 of 88 CVEs shown`.
+    `+83 more: 5 of 88 CVEs shown`.
   - A `Risk Score` of 50 or more, labelled `(HIGH)` or `(CRITICAL)`, and
     `exit code: 0`. (This relies on NVD rating at least one listed CVE
     CRITICAL, which it does for Apache 2.4.49 at the time of writing.)
@@ -369,7 +369,7 @@ These **are failures**:
   This attempts default-password logins on your devices, as in step 4.4. In
   the results, each device has a `CVE check:` line:
 
-  - `... checked, M CVE(s) may apply` on an old device (a router, NAS or
+  - `... checked, may be affected by M CVE(s)` on an old device (a router, NAS or
     camera that has not been updated for years) is what a real finding looks
     like. Lines read `may be affected (based on version)`.
   - `(K lower confidence)` and lines reading `may have backported fixes` on a

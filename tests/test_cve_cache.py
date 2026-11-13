@@ -260,3 +260,35 @@ def test_get_cached_returns_none_on_miss_or_stale_and_never_looks_up():
     assert CveCache(FakeDb(None), lookup_fn=lookup).get_cached("y", "1", None) is None
     assert CveCache(FakeDb(stale), lookup_fn=lookup).get_cached("y", "1", None) is None
     assert calls == []
+
+
+def test_cvss_score_survives_the_cache(db):
+    from scanner.models import VulnerabilityDetail, Severity
+
+    def lookup(product, version, cpe):
+        return [VulnerabilityDetail(
+            vuln_type="cve_match", severity=Severity.CRITICAL,
+            details="CVE-X: text", cvss_score=9.8,
+        )]
+
+    cache = CveCache(db, lookup_fn=lookup)
+    cache.get_or_lookup("lighttpd", "1.4.55", None)
+    again = cache.get_or_lookup("lighttpd", "1.4.55", None)
+    assert again[0].cvss_score == 9.8
+
+
+@pytest.mark.parametrize("bad", [
+    float("nan"), float("inf"), -1.0, 10.5, True, "9.8", [9.8], None,
+])
+def test_an_unusable_cvss_score_is_dropped_not_sorted_on(bad):
+    from scanner.models import valid_cvss
+
+    assert valid_cvss(bad) is None
+
+
+def test_a_real_cvss_score_is_kept():
+    from scanner.models import valid_cvss
+
+    assert valid_cvss(9.8) == 9.8
+    assert valid_cvss(0) == 0.0
+    assert valid_cvss(10) == 10.0

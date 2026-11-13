@@ -62,7 +62,7 @@ from typing import Optional
 import requests
 
 from .cpe_map import cpe_vendor_product
-from .models import Severity, VulnerabilityDetail
+from .models import Severity, VulnerabilityDetail, valid_cvss
 
 logger = logging.getLogger(__name__)
 
@@ -467,4 +467,5 @@ def _to_vuln_detail(cve: dict, vuln_type: str, label: str) -> VulnerabilityDetai
             f"the versions listed for {cve_id}, and update it if not."
         ),
         port=None,
+        cvss_score=valid_cvss(score),
     )

@@ -535,3 +535,12 @@ def test_cpe_rejected_and_keyword_finds_nothing_is_not_a_clean_result(
         )
     assert isinstance(raised.value, cve_lookup.CveLookupError)
     assert "does not list" in str(raised.value)
+
+
+def test_cvss_score_is_kept_on_the_finding(monkeypatch):
+    _patch_get(monkeypatch, _payload(_cve(
+        "CVE-SCORED", score=9.1,
+        cpe_criteria="cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*")))
+    results = cve_lookup.lookup_cves("OpenSSH", "8.9p1", _OPENSSH_CPE)
+    assert results[0].cvss_score == 9.1
+    assert results[0].to_dict()["cvss_score"] == 9.1

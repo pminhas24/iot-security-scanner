@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
 from .cve_lookup import lookup_cves
-from .models import Severity, VulnerabilityDetail
+from .models import Severity, VulnerabilityDetail, valid_cvss
 
 logger = logging.getLogger(__name__)
 
@@ -172,11 +172,13 @@ class CveCache:
                 severity = Severity(item.get("severity", "info"))
             except ValueError:
                 severity = Severity.INFO
+            score = item.get("cvss_score")
             restored.append(VulnerabilityDetail(
                 vuln_type=item.get("type", "cve_match"),
                 severity=severity,
                 details=item.get("details", ""),
                 remediation=item.get("remediation", ""),
                 port=item.get("port"),
+                cvss_score=valid_cvss(score),
             ))
         return restored

@@ -326,7 +326,7 @@ def test_json_output_carries_the_cve_check_status(
 ):
     _, checked = _run_cli(monkeypatch, capsys, tmp_path, "--vuln-check")
     assert checked[0]["cve_check"] == (
-        "CVE check: 1 service(s) checked, 1 CVE(s) may apply"
+        "CVE check: 1 service(s) checked, may be affected by 1 CVE(s)"
     )
 
     _, skipped = _run_cli(
@@ -384,8 +384,10 @@ def test_cli_distro_build_is_reported_as_possibly_patched_and_not_rated_high(
         "CVE-2022-99999: may be affected - Ubuntu may have backported fixes "
         "(based on version)"
     ) in finding["details"]
-    assert "CVE check: 1 service(s) checked, 1 CVE(s) may apply "\
-        "(1 lower confidence)" in out
+    assert "CVE check: 1 service(s) checked, may be affected by "\
+        "1 CVE(s) (1 lower confidence)" in out
+    assert "  Findings (1):" in out
+    assert "Vulnerabilities (" not in out
     # The same CRITICAL CVE that rates an upstream build HIGH rates a
     # possibly-patched distro build MEDIUM: not HIGH, but never "low".
     assert results[0]["vulnerability_report"]["risk_level"] == "medium"
