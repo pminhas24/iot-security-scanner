@@ -6,7 +6,8 @@ _DEFAULTS = {
     "subnet": "",
     "scan_depth": "full",
     "custom_ports": "",
-    "dry_run": False,
+    # On by default: no login is attempted until the user turns this off.
+    "dry_run": True,
     # On by default: a vulnerability scan that silently skips known CVEs
     # is not what a non-technical user expects. Can be switched off in
     # Settings (it sends service names/versions to nvd.nist.gov).
@@ -25,9 +26,14 @@ def load() -> dict:
     try:
         with open(p) as f:
             data = json.load(f)
-        return {**_DEFAULTS, **{k: v for k, v in data.items() if k in _DEFAULTS}}
-    except (json.JSONDecodeError, OSError):
+    except (ValueError, OSError):  # ValueError: bad JSON or undecodable bytes
         return dict(_DEFAULTS)
+    if not isinstance(data, dict):
+        return dict(_DEFAULTS)
+    settings = {**_DEFAULTS, **{k: v for k, v in data.items() if k in _DEFAULTS}}
+    # Only an explicit false turns dry run off; null, 0 or "false" do not.
+    settings["dry_run"] = settings["dry_run"] is not False
+    return settings
 
 
 def save(settings: dict) -> None:

@@ -164,6 +164,16 @@ Examples:
         default=5000,
         help="Web dashboard port (default: 5000)",
     )
+    phase6.add_argument(
+        "--web-host",
+        default="127.0.0.1",
+        help=(
+            "Address the web dashboard listens on (default: 127.0.0.1, this "
+            "computer only). 0.0.0.0 lets other devices on your network open "
+            "it; the dashboard has no login, so they can read results and "
+            "start scans"
+        ),
+    )
 
     return parser
 
@@ -188,7 +198,12 @@ def main() -> None:
             app = create_app(db_config=db_config)
             print(f"\nStarting IoT Security Scanner Web Dashboard on port {args.web_port}...")
             print(f"Open http://localhost:{args.web_port}/ in your browser\n")
-            app.run(host="0.0.0.0", port=args.web_port, debug=args.verbose)
+            if args.web_host not in ("127.0.0.1", "localhost", "::1"):
+                print(f"WARNING: listening on {args.web_host}. The dashboard "
+                      f"has no login: anyone who can reach it can read "
+                      f"results and start scans.\n")
+            # Never debug=True: Flask's debugger can run code sent to it.
+            app.run(host=args.web_host, port=args.web_port, debug=False)
         except ImportError:
             print("Error: Web dashboard module not yet available (Phase 6).")
             sys.exit(1)

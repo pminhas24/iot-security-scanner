@@ -109,9 +109,9 @@ During a vulnerability check, the scanner identifies the software and version be
 | Where | On by default? | How to switch it off |
 |---|---|---|
 | CLI and standalone exe | Yes, whenever you pass `--vuln-check` together with `-p` | Add `--no-cve-lookup` |
-| Web dashboard | Yes, for Quick and Full scans | Untick **Settings → "Check known CVEs (NVD)"** |
+| Web dashboard | Yes, for Quick and Full scans, but only once Dry Run is off | Untick **Settings → "Check known CVEs (NVD)"** |
 
-It is always skipped in a dry run. A dashboard settings file that was saved earlier with the box unticked stays off.
+It is always skipped in a dry run, and the dashboard starts with **Dry Run on**. A dashboard settings file that was saved earlier with the box unticked stays off.
 
 **What it sends.** For each identified service, only its product name and version (for example `OpenSSH 8.9p1`) are sent to `services.nvd.nist.gov`. No addresses, hostnames or anything else about your network leave your machine. It needs internet access.
 
@@ -348,7 +348,16 @@ python src/cli.py --web
 
 # Custom port
 python src/cli.py --web --web-port 8080
+
+# Let other devices on your network open it
+python src/cli.py --web --web-host 0.0.0.0
 ```
+
+**Who can open it.** The dashboard listens on `127.0.0.1` (this computer only) unless you opt in to network access with `--web-host`. It has no login, so anyone who can reach it can read results and start scans. The Docker setup is local-only too; `docker-compose.yml` shows how to opt in.
+
+**Dry Run is on by default** in Settings, and stays on if the settings file is missing or unreadable. Password tests and CVE lookups only run when it is off. Settings saved earlier with Dry Run off are kept.
+
+**Quick or Full.** A Quick scan never runs password tests, whatever the Dry Run setting. A Full scan runs them once Dry Run is off.
 
 ### Global Flags
 
@@ -421,7 +430,7 @@ python src/cli.py --web --web-port 8080
 curl http://localhost:5000/api/devices
 curl http://localhost:5000/api/vulnerabilities?severity=critical
 curl http://localhost:5000/api/risk-summary
-curl -X POST http://localhost:5000/api/scan/start
+curl -X POST -H "Content-Type: application/json" -d '{}' http://localhost:5000/api/scan/start
 ```
 
 ---

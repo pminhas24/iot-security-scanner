@@ -9,10 +9,18 @@ services:
       - NET_RAW
       - NET_ADMIN
     restart: unless-stopped
-    network_mode: host   # Required on Linux for Nmap to see local network
-    # On Windows/Mac: comment out network_mode and uncomment the two lines below
+    # Host networking lets the scanner see and auto-detect your local network.
+    # The dashboard binds to 127.0.0.1, so only this computer can open it.
+    network_mode: host
+    # To open it to your network on purpose (it has no login: anyone who can
+    # reach it can read results and start scans), uncomment:
+    # command: ["python", "src/cli.py", "--web", "--web-host", "0.0.0.0", "--db-path", "/data/iot_scanner.db"]
+    #
+    # Docker Desktop (Windows/Mac) without host networking: comment out
+    # network_mode, uncomment the command above (the container must listen on
+    # 0.0.0.0 to be published) and these lines, which keep it local:
     # ports:
-    #   - "5000:5000"
+    #   - "127.0.0.1:5000:5000"
 
 volumes:
   scanner_data:

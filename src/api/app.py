@@ -10,6 +10,7 @@ import logging
 import threading
 import time
 from typing import Optional
+from urllib.parse import urlsplit
 
 from flask import Flask, render_template, jsonify, request, abort, Response, stream_with_context
 from werkzeug.exceptions import HTTPException
@@ -55,6 +56,30 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         db = DatabaseManager(**app.config["DB_CONFIG"])
         db.connect()
         return db
+
+    @app.before_request
+    def guard_post_requests() -> Optional[tuple[Response, int]]:
+        """
+        Reject POSTs another website could make the user's browser send.
+
+        A page on any site can POST a form or plain text to localhost
+        without permission, but not application/json, and the browser names
+        the sending site in Origin. Clients such as curl send no Origin.
+        The body must be a JSON object, so a malformed request can never be
+        read as "use the defaults".
+        """
+        if request.method != "POST":
+            return None
+        origin = request.headers.get("Origin")
+        if origin is not None and (
+            urlsplit(origin).netloc.lower() != request.host.lower()
+        ):
+            return jsonify({"error": "Request from another site refused"}), 403
+        if request.mimetype != "application/json":
+            return jsonify({"error": "Content-Type must be application/json"}), 415
+        if not isinstance(request.get_json(silent=True), dict):
+            return jsonify({"error": "Body must be a JSON object"}), 400
+        return None
 
     # -------------------------------------------------------------------
     # HTML Routes
@@ -163,7 +188,8 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
 
         Request body (JSON):
             network_range: optional CIDR range
-            scan_type: "discovery" | "quick" | "full"
+            scan_type: "discovery" | "quick" | "full" ("quick" never runs
+                password tests)
 
         custom_ports and dry_run are read from the saved settings
         (api.config) at scan start.
@@ -198,7 +224,7 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                 logger.warning(
                     f"Ignoring invalid custom_ports setting: {raw_ports!r}"
                 )
-        dry_run = bool(saved.get("dry_run", False))
+        dry_run = saved["dry_run"]
         enable_cve_lookup = bool(saved.get("enable_cve_lookup", True))
 
         # Create the running scan row now so concurrent starts see it and
@@ -242,6 +268,8 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                     ps = PortScanner(fingerprint=True)
                     fp_engine = DeviceFingerprinter()
                     vc_kwargs = {"dry_run": dry_run}
+                    if scan_type == "quick":
+                        vc_kwargs["test_credentials"] = False
                     # A dry run makes no lookups (the checker skips them),
                     # so it gets no cache either.
                     if enable_cve_lookup and not dry_run:

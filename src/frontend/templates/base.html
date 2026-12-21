@@ -47,7 +47,7 @@
         <select id="setting-depth"
                 class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-blue-500">
           <option value="full">Full (ports + fingerprint + vulns)</option>
-          <option value="quick">Quick (discovery + ports only)</option>
+          <option value="quick">Quick (ports + known CVEs, no password tests)</option>
         </select>
       </div>
       <div>
@@ -55,10 +55,16 @@
         <input id="setting-ports" type="text" placeholder="22,80,443,8080"
                class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm w-44 focus:outline-none focus:border-blue-500">
       </div>
-      <label class="flex items-center gap-2 cursor-pointer">
-        <input id="setting-dryrun" type="checkbox" class="rounded accent-blue-500">
-        <span class="text-sm text-gray-300">Dry Run</span>
-      </label>
+      <div class="w-full sm:w-56">
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input id="setting-dryrun" type="checkbox" checked class="rounded accent-blue-500">
+          <span class="text-sm text-gray-300">Dry Run</span>
+        </label>
+        <p class="text-xs text-gray-500 mt-1">
+          On by default. Password tests and CVE lookups only run when Dry Run
+          is off.
+        </p>
+      </div>
       <div class="w-full sm:w-72">
         <label class="flex items-center gap-2 cursor-pointer">
           <input id="setting-cve" type="checkbox" class="rounded accent-blue-500">
