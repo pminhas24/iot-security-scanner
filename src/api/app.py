@@ -29,13 +29,9 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
     Returns:
         Configured Flask app.
     """
-    import sys
     import os
 
-    # Add src/ to path so imports work
     src_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if src_dir not in sys.path:
-        sys.path.insert(0, src_dir)
 
     app = Flask(
         __name__,
@@ -203,7 +199,7 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                     f"Ignoring invalid custom_ports setting: {raw_ports!r}"
                 )
         dry_run = bool(saved.get("dry_run", False))
-        enable_cve_lookup = bool(saved.get("enable_cve_lookup", False))
+        enable_cve_lookup = bool(saved.get("enable_cve_lookup", True))
 
         # Create the running scan row now so concurrent starts see it and
         # the SSE stream can report progress from the database immediately.
@@ -241,10 +237,14 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                 total = len(devices)
 
                 if scan_type in ("quick", "full"):
-                    ps = PortScanner()
+                    # Banner fingerprinting gives the CVE lookup the product
+                    # and version it matches on; without it nothing is found.
+                    ps = PortScanner(fingerprint=True)
                     fp_engine = DeviceFingerprinter()
                     vc_kwargs = {"dry_run": dry_run}
-                    if enable_cve_lookup:
+                    # A dry run makes no lookups (the checker skips them),
+                    # so it gets no cache either.
+                    if enable_cve_lookup and not dry_run:
                         from scanner.cve_cache import CveCache
                         # Reuse the worker's DB connection for the CVE cache so
                         # repeated scans don't re-query NVD for the same service.

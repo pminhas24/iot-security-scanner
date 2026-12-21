@@ -7,7 +7,10 @@ _DEFAULTS = {
     "scan_depth": "full",
     "custom_ports": "",
     "dry_run": False,
-    "enable_cve_lookup": False,
+    # On by default: a vulnerability scan that silently skips known CVEs
+    # is not what a non-technical user expects. Can be switched off in
+    # Settings (it sends service names/versions to nvd.nist.gov).
+    "enable_cve_lookup": True,
 }
 
 

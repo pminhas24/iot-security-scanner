@@ -18,6 +18,7 @@ import json
 import logging
 import sys
 import time
+from typing import TYPE_CHECKING, Callable, Optional
 
 from scanner.network_discovery import (
     NetworkDiscovery,
@@ -26,6 +27,10 @@ from scanner.network_discovery import (
 )
 from scanner.port_scanner import PortScanner, PortScanError
 from scanner.models import DeviceScanResult
+
+if TYPE_CHECKING:
+    from database.db_manager import DatabaseManager
+    from scanner.cve_cache import CveCache
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -97,12 +102,29 @@ Examples:
     phase4.add_argument(
         "--vuln-check",
         action="store_true",
-        help="Enable vulnerability detection (default credentials, dangerous ports)",
+        help=(
+            "Enable vulnerability detection: default credentials, dangerous "
+            "ports, and known CVEs a device may be affected by. Also identifies "
+            "service versions from banners and looks them up in the NVD CVE "
+            "database"
+        ),
+    )
+    phase4.add_argument(
+        "--no-cve-lookup",
+        action="store_true",
+        help=(
+            "With --vuln-check, skip the NVD CVE lookup (no service names "
+            "or versions are sent to nvd.nist.gov; works offline)"
+        ),
     )
     phase4.add_argument(
         "--dry-run",
         action="store_true",
-        help="Report what vulnerability checks would run without connecting",
+        help=(
+            "Report which credential tests would run without attempting any "
+            "logins, and skip the CVE lookup (discovery and port scanning "
+            "still connect to the target)"
+        ),
     )
 
     # === Phase 5: Database (placeholder) ===
@@ -188,10 +210,10 @@ def main() -> None:
             devices = [nd.scan_device(args.target)]
         elif args.quick:
             print("\n[*] Running quick scan...")
-            devices = nd.quick_scan(args.range)
+            devices = nd.quick_scan(args.range, progress=_SweepPrinter())
         else:
             print("\n[*] Discovering hosts on network...")
-            devices = nd.discover_hosts(args.range)
+            devices = nd.discover_hosts(args.range, progress=_SweepPrinter())
 
         print(f"[+] Found {len(devices)} device(s)")
 
@@ -199,7 +221,10 @@ def main() -> None:
         results: list[DeviceScanResult] = []
         if args.scan_ports and devices:
             print(f"\n[*] Scanning ports on {len(devices)} device(s)...")
-            port_scanner = PortScanner()
+            # The vulnerability check needs to know what is running on each
+            # open port (product + version) to look it up in the CVE
+            # database, so it switches banner fingerprinting on.
+            port_scanner = PortScanner(fingerprint=args.vuln_check)
             custom_ports = None
             if args.ports:
                 custom_ports = [int(p.strip()) for p in args.ports.split(",")]
@@ -251,14 +276,30 @@ def main() -> None:
                 from scanner.vulnerability_checker import VulnerabilityChecker
 
                 print(f"\n[*] Running vulnerability checks on {len(results)} device(s)...")
-                vuln_checker = VulnerabilityChecker(dry_run=args.dry_run)
-                for r in results:
-                    report = vuln_checker.check(
-                        r.device,
-                        port_scan=r.port_scan,
-                        fingerprint=r.fingerprint,
+                cve_cache, cve_db = None, None
+                if _cve_lookup_enabled(args):
+                    cve_cache, cve_db = _open_cve_cache(args)
+                    print("    Known-CVE lookup is on: the name and version of "
+                          "each identified service (nothing else) is sent to "
+                          "nvd.nist.gov. It needs internet access and can add "
+                          "several seconds per service. Use --no-cve-lookup "
+                          "to skip it.")
+                try:
+                    vuln_checker = VulnerabilityChecker(
+                        dry_run=args.dry_run, cve_cache=cve_cache
                     )
-                    r.vulnerability_report = report
+                    for i, r in enumerate(results, 1):
+                        print(f"  [{i}/{len(results)}] Checking "
+                              f"{r.device.ip_address}...")
+                        report = vuln_checker.check(
+                            r.device,
+                            port_scan=r.port_scan,
+                            fingerprint=r.fingerprint,
+                        )
+                        r.vulnerability_report = report
+                finally:
+                    if cve_db is not None:
+                        cve_db.disconnect()
                 print("[+] Vulnerability checks complete")
             except ImportError:
                 print("[!] Vulnerability checker not yet available (Phase 4)")
@@ -289,10 +330,10 @@ def main() -> None:
                 print("[!] Database module not yet available (Phase 5)")
 
         # --- Output ---
-        _print_results(results)
+        _print_results(results, cve_status=_cve_status(args))
 
         if args.output:
-            _save_json(results, args.output)
+            _save_json(results, args.output, cve_status=_cve_status(args))
 
         # Summary
         print(f"\n{'=' * 60}")
@@ -321,6 +362,10 @@ def main() -> None:
             if critical or high:
                 print(f"  Critical risk devices: {critical}")
                 print(f"  High risk devices: {high}")
+            unchecked = sum(1 for r in results if _cve_counts(r)[2])
+            if unchecked:
+                print(f"  CVE lookup unavailable: {unchecked} device(s) "
+                      f"- NOT checked against known CVEs, scan again later")
         print(f"{'=' * 60}\n")
 
     except NetworkScanError as e:
@@ -331,7 +376,155 @@ def main() -> None:
         sys.exit(0)
 
 
-def _print_results(results: list[DeviceScanResult]) -> None:
+class _SweepPrinter:
+    """
+    Prints progress while a network is swept.
+
+    A sweep checks every address in turn and a /24 can take about ten
+    minutes, during which the program would otherwise print nothing and
+    look hung. Each device is announced as soon as it is found, and a
+    "done/total" line is printed every 16 addresses for ranges up to 800
+    addresses. Larger ranges print about 50 evenly spaced lines instead,
+    plus a line whenever QUIET_SECONDS pass without one, so the output
+    never goes silent for long whatever the range size.
+    """
+
+    # Longest the sweep may run without printing a progress line.
+    QUIET_SECONDS = 30.0
+    # Worst-case time to give up on one unused address (5 ports x 0.5 s).
+    SECONDS_PER_EMPTY_ADDRESS = 2.5
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._found = 0
+        self._last_line: Optional[float] = None
+
+    def __call__(self, done: int, total: int, found: int, ip: str) -> None:
+        now = self._clock()
+        if self._last_line is None:
+            self._last_line = now
+            worst = total * self.SECONDS_PER_EMPTY_ADDRESS
+            estimate = (f"{worst / 60:.0f} minutes" if worst >= 90
+                        else f"{worst:.0f} seconds")
+            print(f"    Checking {total} address(es) one at a time; this "
+                  f"takes up to about {estimate} if most are unused.",
+                  flush=True)
+        if found > self._found:
+            self._found = found
+            print(f"    Found device: {ip}", flush=True)
+        step = max(16, -(-total // 50))
+        quiet_too_long = now - self._last_line >= self.QUIET_SECONDS
+        if done % step == 0 or done == total or quiet_too_long:
+            self._last_line = now
+            print(f"    {done}/{total} addresses checked, "
+                  f"{found} device(s) found", flush=True)
+
+
+def _cve_lookup_enabled(args: argparse.Namespace) -> bool:
+    """True when this run should query NVD for known CVEs."""
+    return _cve_status(args) == "on"
+
+
+def _cve_status(args: argparse.Namespace) -> str:
+    """How the CVE check stands for this run: on, off, or why it was skipped."""
+    if not args.vuln_check:
+        return "off"
+    if not args.scan_ports:
+        # Nothing is known about open ports, so there is nothing to look up.
+        return "not run - no port scan (add -p)"
+    if args.dry_run:
+        return "skipped (dry run)"
+    if args.no_cve_lookup:
+        return "skipped (--no-cve-lookup)"
+    return "on"
+
+
+def _open_cve_cache(
+    args: argparse.Namespace,
+) -> tuple["CveCache", Optional["DatabaseManager"]]:
+    """
+    Build the CVE cache for a CLI run.
+
+    With --save-db (SQLite) the cache lives in that database, so repeat
+    scans reuse earlier NVD answers. Otherwise it is in-memory for this
+    run only, so the scanner does not create a database file the user
+    never asked for.
+
+    Returns:
+        (CveCache, DatabaseManager or None). The caller disconnects the
+        DatabaseManager when it is not None.
+    """
+    from scanner.cve_cache import CveCache, InMemoryCveStore
+
+    if args.save_db and args.db_type == "sqlite":
+        from database.db_manager import DatabaseManager
+
+        db = DatabaseManager(**_build_db_config(args))
+        db.connect()
+        try:
+            db.initialize_schema()
+        except Exception:
+            db.disconnect()
+            raise
+        return CveCache(db), db
+    return CveCache(InMemoryCveStore()), None
+
+
+def _cve_counts(result: DeviceScanResult) -> tuple[int, int, int, int]:
+    """
+    Count, for one device: (services that could be looked up, CVE findings
+    of either confidence, services whose lookup did not complete, how many
+    of the CVE findings are lower confidence).
+    """
+    identified = 0
+    if result.port_scan:
+        identified = sum(
+            1 for p in result.port_scan.open_ports
+            if p.cpe or (p.product and p.version)
+        )
+    matches = unavailable = possible = 0
+    if result.vulnerability_report:
+        for v in result.vulnerability_report.vulnerabilities:
+            if v.vuln_type == "cve_match":
+                matches += 1
+            elif v.vuln_type == "cve_possible":
+                matches += 1
+                possible += 1
+            elif v.vuln_type == "cve_lookup_unavailable":
+                unavailable += 1
+    return identified, matches, unavailable, possible
+
+
+def _cve_check_line(result: DeviceScanResult, cve_status: str) -> str:
+    """
+    One line saying what the CVE check did for a device, so that "checked,
+    nothing found" can never be confused with "could not check".
+
+    A match is on the version number only, so the wording is "may be
+    affected", never that the device is vulnerable.
+    """
+    if cve_status != "on":
+        return f"CVE check: {cve_status}"
+    identified, matches, unavailable, possible = _cve_counts(result)
+    listed = f"may be affected by {matches} CVE(s)"
+    if possible:
+        listed += f" ({possible} lower confidence)"
+    if identified == 0:
+        return ("CVE check: no service version identified on any open port, "
+                "nothing to look up")
+    checked = identified - unavailable
+    if unavailable:
+        return (f"CVE check: INCOMPLETE - lookup unavailable for "
+                f"{unavailable} of {identified} service(s), "
+                f"{listed} in the rest")
+    if matches:
+        return f"CVE check: {checked} service(s) checked, {listed}"
+    return f"CVE check: {checked} service(s) checked, no known CVEs found"
+
+
+def _print_results(
+    results: list[DeviceScanResult], cve_status: str = "off"
+) -> None:
     """Pretty-print scan results to stdout."""
     print(f"\n{'-' * 60}")
     print(f"  SCAN RESULTS ({len(results)} devices)")
@@ -360,6 +553,8 @@ def _print_results(results: list[DeviceScanResult]) -> None:
             for p in r.port_scan.open_ports:
                 danger_flag = " [DANGEROUS]" if p.is_dangerous else ""
                 svc = f"{p.product} {p.version}".strip() or p.service
+                if p.distro:
+                    svc += f" ({p.distro} build)"
                 print(f"    {p.port}/tcp  {p.service:<12} {svc}{danger_flag}")
             if r.port_scan.dangerous_ports:
                 print(f"  *** {len(r.port_scan.dangerous_ports)} dangerous port(s) detected ***")
@@ -368,17 +563,31 @@ def _print_results(results: list[DeviceScanResult]) -> None:
         if r.vulnerability_report:
             vr = r.vulnerability_report
             print(f"  Risk Score: {vr.risk_score}/100 ({vr.risk_level.upper()})")
+            print(f"  {_cve_check_line(r, cve_status)}")
             if vr.vulnerabilities:
-                print(f"  Vulnerabilities ({len(vr.vulnerabilities)}):")
+                print(f"  Findings ({len(vr.vulnerabilities)}):")
                 for v in vr.vulnerabilities:
                     print(f"    [{v.severity.value.upper()}] {v.vuln_type}: {v.details}")
 
         print()
 
 
-def _save_json(results: list[DeviceScanResult], output_path: str) -> None:
-    """Write results to a JSON file."""
-    data = [r.to_dict() for r in results]
+def _save_json(
+    results: list[DeviceScanResult], output_path: str, cve_status: str = "off"
+) -> None:
+    """
+    Write results to a JSON file.
+
+    Each device that had a vulnerability check also gets a "cve_check"
+    string - the same line printed to the console - so a reader of the
+    file can tell "checked, nothing found" from "could not check".
+    """
+    data = []
+    for r in results:
+        entry = r.to_dict()
+        if r.vulnerability_report:
+            entry["cve_check"] = _cve_check_line(r, cve_status)
+        data.append(entry)
     with open(output_path, "w") as f:
         json.dump(data, f, indent=2)
     print(f"[+] Results saved to {output_path}")

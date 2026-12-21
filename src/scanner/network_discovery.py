@@ -24,6 +24,10 @@ from .tcp_probe import ProbeResult, probe as _tcp_probe
 # Configure module logger
 logger = logging.getLogger(__name__)
 
+# Sweep progress callback: (addresses_checked, addresses_total,
+# devices_found_so_far, address_just_checked).
+SweepProgress = Callable[[int, int, int, str], None]
+
 
 @dataclass
 class DiscoveredDevice:
@@ -182,7 +186,9 @@ class NetworkDiscovery:
             raise NetworkScanError(error_msg)
 
     def discover_hosts(
-        self, network_range: Optional[str] = None
+        self,
+        network_range: Optional[str] = None,
+        progress: Optional[SweepProgress] = None,
     ) -> list[DiscoveredDevice]:
         """
         Discover active hosts on the network via a stdlib TCP ping sweep.
@@ -195,6 +201,11 @@ class NetworkDiscovery:
         Args:
             network_range: Network range to scan (e.g., "192.168.1.0/24").
                           If None, auto-detects local network.
+            progress: Optional callback, called once per address after it
+                has been checked, as progress(done, total, found, ip). A sweep
+                is sequential and can take minutes; this lets a caller show
+                that it is still working. Errors raised by the callback are
+                logged and ignored - a display problem never stops a scan.
 
         Returns:
             List of DiscoveredDevice objects for active hosts
@@ -207,7 +218,7 @@ class NetworkDiscovery:
 
         logger.info(f"Starting host discovery on {network_range}")
 
-        devices = self._tcp_ping_sweep(network_range)
+        devices = self._tcp_ping_sweep(network_range, progress)
 
         logger.info(f"Host discovery complete. Found {len(devices)} devices.")
         return devices
@@ -252,13 +263,16 @@ class NetworkDiscovery:
         )
 
     def quick_scan(
-        self, network_range: Optional[str] = None
+        self,
+        network_range: Optional[str] = None,
+        progress: Optional[SweepProgress] = None,
     ) -> list[DiscoveredDevice]:
         """
         Perform a quick scan: discover hosts and scan common IoT ports.
 
         Args:
             network_range: Network range to scan. If None, auto-detects.
+            progress: Optional sweep-progress callback; see discover_hosts.
 
         Returns:
             List of DiscoveredDevice objects with port information
@@ -271,7 +285,7 @@ class NetworkDiscovery:
 
         logger.info(f"Starting quick scan on {network_range}")
 
-        devices = self.discover_hosts(network_range)
+        devices = self.discover_hosts(network_range, progress)
         for device in devices:
             device.open_ports = self._scan_ports(
                 device.ip_address, self.IOT_PORTS
@@ -284,18 +298,28 @@ class NetworkDiscovery:
     # Internal helpers (mockable seams for tests)
     # -----------------------------------------------------------------------
 
-    def _tcp_ping_sweep(self, network_range: str) -> list[DiscoveredDevice]:
+    def _tcp_ping_sweep(
+        self,
+        network_range: str,
+        progress: Optional[SweepProgress] = None,
+    ) -> list[DiscoveredDevice]:
         """Host discovery: TCP-probe every host in the range for liveness."""
         try:
             network = ipaddress.ip_network(network_range, strict=False)
         except ValueError as e:
             raise NetworkScanError(f"Invalid network range {network_range}: {e}")
 
+        hosts = list(network.hosts())
         devices: list[DiscoveredDevice] = []
-        for host in network.hosts():
+        for done, host in enumerate(hosts, 1):
             ip = str(host)
             if self._is_host_alive(ip):
                 devices.append(self._build_device(ip))
+            if progress is not None:
+                try:
+                    progress(done, len(hosts), len(devices), ip)
+                except Exception as e:
+                    logger.debug(f"Sweep progress callback failed: {e}")
         return devices
 
     def _scan_ports(self, ip_address: str, ports: list[int]) -> list[dict]:

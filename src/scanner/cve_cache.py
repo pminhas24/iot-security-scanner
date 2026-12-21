@@ -6,8 +6,8 @@ scans don't re-query NVD for the same service. The cache key mirrors how
 lookup_cves chooses its query path, so a hit corresponds exactly to what
 would otherwise be queried:
 
-- CPE present  -> key = the CPE string
-- CPE absent   -> key = "kw:<product>|<version>"
+- CPE present  -> key = "v2:<cpe>"
+- CPE absent   -> key = "v2:kw:<product>|<version>"
 
 A cached row is reused only while it is within the TTL (default 7 days);
 an absent or stale row is treated the same — a miss that triggers a fresh
@@ -21,11 +21,43 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
 from .cve_lookup import lookup_cves
-from .models import Severity, VulnerabilityDetail
+from .models import Severity, VulnerabilityDetail, valid_cvss
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_TTL_DAYS = 7
+
+
+class InMemoryCveStore:
+    """
+    A cache store that lives only for the current process.
+
+    Offers the two methods CveCache needs from a DatabaseManager. The CLI
+    uses it when the user did not ask for results to be saved: several
+    devices running the same service still cost one NVD request per scan,
+    without the scanner creating a database file nobody asked for.
+    """
+
+    def __init__(self) -> None:
+        self._rows: dict[str, dict] = {}
+
+    def get_cached_cves(self, cache_key: str) -> Optional[dict]:
+        """Return the stored row for a key, or None."""
+        return self._rows.get(cache_key)
+
+    def upsert_cve_cache(
+        self,
+        cache_key: str,
+        cpe: Optional[str],
+        product: str,
+        version: str,
+        results_json: str,
+    ) -> None:
+        """Store a result, stamped with the current UTC time."""
+        self._rows[cache_key] = {
+            "results_json": results_json,
+            "queried_at": datetime.now(timezone.utc).isoformat(),
+        }
 
 
 class CveCache:
@@ -55,7 +87,10 @@ class CveCache:
         Return CVEs for a service, from cache when fresh, else from NVD.
 
         Returns an empty list when there is nothing to query on (no CPE and
-        no product+version).
+        no product+version), or when NVD answered with no matches.
+
+        Raises:
+            CveLookupError: If the NVD lookup failed. Nothing is cached.
         """
         cache_key = self._cache_key(product, version, cpe)
         if cache_key is None:
@@ -65,6 +100,9 @@ class CveCache:
         if cached and self._is_fresh(cached.get("queried_at")):
             return self._deserialize(cached.get("results_json", "[]"))
 
+        # A lookup that fails raises (CveLookupError) and leaves here before
+        # the write-back below, so a failure is never stored as "no CVEs"
+        # and the next scan asks NVD again (#20).
         results = self._lookup(product, version, cpe)
         self.db.upsert_cve_cache(
             cache_key=cache_key, cpe=cpe, product=product,
@@ -72,14 +110,38 @@ class CveCache:
         )
         return results
 
+    def get_cached(
+        self, product: str, version: str, cpe: Optional[str]
+    ) -> Optional[list[VulnerabilityDetail]]:
+        """
+        Return a fresh cached result without ever querying NVD.
+
+        Used once NVD has been given up on for a scan: an answer already
+        in the cache is still a real answer and must not be discarded.
+
+        Returns:
+            The cached CVE list (possibly empty) when a fresh row exists,
+            or None when there is nothing fresh to serve.
+        """
+        cache_key = self._cache_key(product, version, cpe)
+        if cache_key is None:
+            return None
+        cached = self.db.get_cached_cves(cache_key)
+        if cached and self._is_fresh(cached.get("queried_at")):
+            return self._deserialize(cached.get("results_json", "[]"))
+        return None
+
     @staticmethod
     def _cache_key(
         product: str, version: str, cpe: Optional[str]
     ) -> Optional[str]:
+        # The "v2:" prefix retires rows written before version-range
+        # matching (#28): those hold exact-version keyword results in the
+        # old wording, and must not be served as answers to the new query.
         if cpe:
-            return cpe
+            return f"v2:{cpe}"
         if product and version:
-            return f"kw:{product}|{version}"
+            return f"v2:kw:{product}|{version}"
         return None
 
     def _is_fresh(self, queried_at: Optional[str]) -> bool:
@@ -110,11 +172,13 @@ class CveCache:
                 severity = Severity(item.get("severity", "info"))
             except ValueError:
                 severity = Severity.INFO
+            score = item.get("cvss_score")
             restored.append(VulnerabilityDetail(
                 vuln_type=item.get("type", "cve_match"),
                 severity=severity,
                 details=item.get("details", ""),
                 remediation=item.get("remediation", ""),
                 port=item.get("port"),
+                cvss_score=valid_cvss(score),
             ))
         return restored

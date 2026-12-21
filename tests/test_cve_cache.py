@@ -17,7 +17,6 @@ import pytest
 
 REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(REPO_ROOT, 'src')
-sys.path.insert(0, SRC)
 
 if 'scanner' not in sys.modules:
     _pkg = types.ModuleType('scanner')
@@ -131,7 +130,7 @@ def test_cache_miss_calls_lookup_and_writes_back():
     assert calls == [("lighttpd", "1.4.55", None)]
     assert len(results) == 1
     assert len(db.upserts) == 1
-    assert db.upserts[0]["cache_key"] == "kw:lighttpd|1.4.55"
+    assert db.upserts[0]["cache_key"] == "v2:kw:lighttpd|1.4.55"
 
 
 def test_expired_cache_triggers_relookup():
@@ -187,3 +186,109 @@ def test_serialize_deserialize_round_trips_severity_enum():
     assert restored[0].vuln_type == "cve_match"
     assert restored[0].severity == Severity.CRITICAL
     assert restored[0].port is None
+
+
+# ---------------------------------------------------------------------------
+# A failed lookup is never cached (#20)
+# ---------------------------------------------------------------------------
+
+class LookupFailed(Exception):
+    pass
+
+
+def test_failed_lookup_is_not_cached_and_propagates():
+    db = FakeDb(cached=None)
+
+    def failing_lookup(product, version, cpe):
+        raise LookupFailed("NVD timed out")
+
+    cache = CveCache(db, lookup_fn=failing_lookup)
+
+    with pytest.raises(LookupFailed):
+        cache.get_or_lookup("lighttpd", "1.4.55", None)
+
+    # Nothing written: a failure must not be stored as "no CVEs".
+    assert db.upserts == []
+
+
+def test_failed_lookup_is_retried_on_the_next_call(db):
+    """Real SQLite DatabaseManager: fail once, then succeed."""
+    outcomes = [LookupFailed("NVD timed out"), [_detail("CVE-RETRY")]]
+    calls = []
+
+    def flaky_lookup(product, version, cpe):
+        calls.append((product, version, cpe))
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    cache = CveCache(db, lookup_fn=flaky_lookup)
+
+    with pytest.raises(LookupFailed):
+        cache.get_or_lookup("lighttpd", "1.4.55", None)
+    assert db.get_cached_cves("v2:kw:lighttpd|1.4.55") is None
+
+    results = cache.get_or_lookup("lighttpd", "1.4.55", None)
+
+    assert len(calls) == 2  # the failure did not satisfy the second call
+    assert results[0].details.startswith("CVE-RETRY")
+    assert db.get_cached_cves("v2:kw:lighttpd|1.4.55") is not None
+
+
+def test_get_cached_returns_fresh_hit_without_calling_lookup():
+    cached = {
+        "results_json": json.dumps([_detail("CVE-CACHED").to_dict()]),
+        "queried_at": datetime.now(timezone.utc).isoformat(),
+    }
+    lookup, calls = _fake_lookup([_detail("CVE-FRESH")])
+    cache = CveCache(FakeDb(cached=cached), lookup_fn=lookup)
+
+    results = cache.get_cached("y", "1.0", "cpe:2.3:a:x:y:1.0")
+
+    assert calls == []
+    assert results[0].details.startswith("CVE-CACHED")
+
+
+def test_get_cached_returns_none_on_miss_or_stale_and_never_looks_up():
+    stale = {
+        "results_json": "[]",
+        "queried_at": (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(),
+    }
+    lookup, calls = _fake_lookup([_detail("CVE-FRESH")])
+
+    assert CveCache(FakeDb(None), lookup_fn=lookup).get_cached("y", "1", None) is None
+    assert CveCache(FakeDb(stale), lookup_fn=lookup).get_cached("y", "1", None) is None
+    assert calls == []
+
+
+def test_cvss_score_survives_the_cache(db):
+    from scanner.models import VulnerabilityDetail, Severity
+
+    def lookup(product, version, cpe):
+        return [VulnerabilityDetail(
+            vuln_type="cve_match", severity=Severity.CRITICAL,
+            details="CVE-X: text", cvss_score=9.8,
+        )]
+
+    cache = CveCache(db, lookup_fn=lookup)
+    cache.get_or_lookup("lighttpd", "1.4.55", None)
+    again = cache.get_or_lookup("lighttpd", "1.4.55", None)
+    assert again[0].cvss_score == 9.8
+
+
+@pytest.mark.parametrize("bad", [
+    float("nan"), float("inf"), -1.0, 10.5, True, "9.8", [9.8], None,
+])
+def test_an_unusable_cvss_score_is_dropped_not_sorted_on(bad):
+    from scanner.models import valid_cvss
+
+    assert valid_cvss(bad) is None
+
+
+def test_a_real_cvss_score_is_kept():
+    from scanner.models import valid_cvss
+
+    assert valid_cvss(9.8) == 9.8
+    assert valid_cvss(0) == 0.0
+    assert valid_cvss(10) == 10.0

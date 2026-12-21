@@ -21,9 +21,6 @@ import sqlite3
 import subprocess
 import sys
 
-# Make src/ importable without setting PYTHONPATH in the shell
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
-
 DEMO_DB = os.path.join(os.path.dirname(__file__), "demo.db")
 
 # ---------------------------------------------------------------------------
@@ -314,10 +311,8 @@ def run_server(db_path: str, port: int, debug: bool) -> None:
 
 
 def run_tests(extra_args: list) -> None:
-    env = {**os.environ, "PYTHONPATH": os.path.join(os.path.dirname(__file__), "src")}
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "tests/"] + extra_args,
-        env=env,
     )
     sys.exit(result.returncode)
 

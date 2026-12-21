@@ -11,11 +11,14 @@ cpe is always None; danger classification runs off the port number and a
 static service-name table. This is the deliberate trade for needing no
 bundled binary, no driver, and no elevation.
 
-Opt-in fingerprinting (``fingerprint=True``, off by default, mirroring the
-"CVE lookup is opt-in" pattern) layers tcp_probe.read_banner +
-service_signatures.identify_service on top to populate product/version
-for OPEN ports where a banner is recognized. cpe stays None regardless —
-no CPE construction happens here.
+Fingerprinting (``fingerprint=True``; off for a bare PortScanner(), on
+whenever the CLI or dashboard runs a vulnerability check) layers
+tcp_probe.read_banner + service_signatures.identify_service on top to
+populate product/version for OPEN ports where a banner is recognized.
+For a recognized service it also sets ``cpe`` (via cpe_map.build_cpe,
+when the product is one we can map to NVD's naming) and ``distro`` (via
+service_signatures.detect_distro, when the banner shows a distribution
+build). The CVE lookup uses both.
 """
 
 import logging
@@ -24,6 +27,8 @@ from typing import Callable, Optional
 
 from .models import PortInfo, PortScanResult, Severity
 from .network_discovery import SERVICE_NAMES
+from .cpe_map import build_cpe
+from .service_signatures import detect_distro
 from .service_signatures import identify_service as _identify_service
 from .tcp_probe import ProbeResult, probe as _tcp_probe, read_banner as _read_banner
 
@@ -118,9 +123,9 @@ class PortScanner:
         Scan a single device for open ports via TCP connect.
 
         A port is reported open only when a TCP connect succeeds. There is
-        no service version detection by default, so PortInfo.product/version
-        are empty (populated only when self.fingerprint is enabled) and
-        cpe is always None.
+        no service version detection by default, so PortInfo.product,
+        version, cpe and distro are empty unless self.fingerprint is
+        enabled and the port's banner is recognized.
 
         Args:
             ip_address: Target IP address to scan.
@@ -147,16 +152,19 @@ class PortScanner:
         for port in ports:
             if not self._is_port_open(ip_address, port):
                 continue
-            product, version = "", ""
+            product, version, distro = "", "", ""
             if self.fingerprint:
-                product, version = self._fingerprint_port(ip_address, port)
+                product, version, distro = self._fingerprint_port(
+                    ip_address, port
+                )
             port_info = self._classify_port(
                 port=port,
                 service=SERVICE_NAMES.get(port, "unknown"),
                 product=product,
                 version=version,
-                cpe=None,
+                cpe=build_cpe(product, version),
             )
+            port_info.distro = distro
             open_ports.append(port_info)
             if port_info.is_dangerous:
                 dangerous_ports.append(port_info)
@@ -211,20 +219,24 @@ class PortScanner:
         result = self._probe(ip_address, port, self.connect_timeout)
         return result is ProbeResult.OPEN
 
-    def _fingerprint_port(self, ip_address: str, port: int) -> tuple[str, str]:
+    def _fingerprint_port(
+        self, ip_address: str, port: int
+    ) -> tuple[str, str, str]:
         """
-        Best-effort (product, version) for an already-OPEN port.
+        Best-effort (product, version, distro) for an already-OPEN port.
 
-        Returns ("", "") on no banner or an unrecognized banner — this is
-        opt-in enrichment, never a reason to fail the scan.
+        distro is the distribution the banner says packaged the software,
+        or "". Returns ("", "", "") on no banner or an unrecognized
+        banner — this is enrichment, never a reason to fail the scan.
         """
         banner = self._read_banner(ip_address, port, self.connect_timeout)
         if banner is None:
-            return "", ""
+            return "", "", ""
         match = self._identify_service(port, banner)
         if match is None:
-            return "", ""
-        return match
+            return "", "", ""
+        product, version = match
+        return product, version, detect_distro(banner)
 
     def _classify_port(
         self,
@@ -240,9 +252,9 @@ class PortScanner:
         Args:
             port: Port number.
             service: Service name (from the static SERVICE_NAMES table).
-            product: Product string (always empty for a connect scan).
-            version: Version string (always empty for a connect scan).
-            cpe: CPE identifier (always None for a connect scan).
+            product: Product string ("" unless fingerprinted).
+            version: Version string ("" unless fingerprinted).
+            cpe: CPE name (None unless fingerprinted and mapped).
 
         Returns:
             PortInfo with danger classification applied.

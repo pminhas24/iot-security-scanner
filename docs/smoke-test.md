@@ -1,5 +1,9 @@
 # Smoke test: does the exe actually run a scan with no Python installed? (#5)
 
+This file is the technical reference for the two smoke-test scripts. For the
+step-by-step checklist a person follows before a release, see
+[`SMOKE_TEST.md`](SMOKE_TEST.md).
+
 The pass/fail signal is always the scan output -- a device found, a populated
 `vulnerability_report`, valid JSON on disk -- never "PyInstaller exited 0" or
 "the exe launched." Re-run this for every new exe build.
@@ -13,8 +17,15 @@ powershell -File scripts\smoke_test_no_python.ps1
 Strips every PATH entry that resolves `python.exe`/`python3.exe`/`py.exe`,
 unsets `PYTHONHOME`/`PYTHONPATH`, then runs the built exe against 127.0.0.1
 with `-p --vuln-check --dry-run` and checks: exit code 0, JSON written, and
-a populated `vulnerability_report` key in it (proves the paramiko/
-cryptography/bcrypt bundle works, not just that the binary starts).
+a populated `vulnerability_report` key in it (proves the vulnerability
+checker runs in the frozen exe, not just that the binary starts).
+
+Since #19 this no longer proves the paramiko/cryptography/bcrypt bundle
+works: paramiko is imported only when a live SSH credential test runs, and
+a dry run returns before that. The manual step 4.4 in `SMOKE_TEST.md` covers
+it for now; automating it is tracked in #22. The GitHub Actions build (section
+4) checks that paramiko, cryptography, bcrypt and PyNaCl are inside the exe,
+but it does not import them at runtime, so #22 stays open.
 
 This is fast (seconds) and catches anything that shells out to `python`/`py`
 or otherwise reaches outside the frozen bundle. It does **not** prove the
@@ -56,3 +67,50 @@ from an elevated prompt) -- enabling it requires admin rights and a reboot.
 Until it's enabled, step 1's fast proxy is the only automated check
 available; treat #5 as unverified for its primary acceptance criterion
 until an actual Sandbox run has produced a `PASS` in `RESULT.txt`.
+
+## 3. CVE lookup helper (`scripts\cve_smoke_banner.ps1`)
+
+The first two legs are dry runs, so neither touches the CVE lookup. This
+helper covers it without needing a real out-of-date device: it listens on
+127.0.0.1 only and answers every connection with `Server: Apache/2.4.49`.
+The scanner fingerprints that as Apache 2.4.49, queries the live NVD API
+over HTTPS, and should report several `cve_match` findings worded "may be
+affected (based on version)". Apache 2.4.49 is used because NVD lists many
+CVEs for it, including CRITICAL ones, so the device should rate HIGH.
+
+```powershell
+# window 1
+powershell -ExecutionPolicy Bypass -File scripts\cve_smoke_banner.ps1
+# window 2
+dist\iot-scanner.exe -t 127.0.0.1 -p --ports 8022 --vuln-check
+```
+
+Port 8022 is not a credential-test port, so no logins are attempted. This
+is the only check of the frozen exe's certificate-verified HTTPS, and it is
+run by hand; it needs internet access. See step 4.5 of `SMOKE_TEST.md` for the
+expected output and how to read a "lookup unavailable" result.
+
+## 4. GitHub Actions build (`.github/workflows/build-exe.yml`)
+
+Every push to `v1.0-prep` (and every pull request into it or `main`) builds
+the exe on a `windows-latest` runner with `scripts\release.ps1`, then checks
+the frozen build:
+
+1. The CVE lookup modules, `requests`, `paramiko`, `cryptography`, `bcrypt`
+   and `nacl` are in the bundle (read from PyInstaller's `PYZ-00.toc`).
+2. `iot-scanner.exe --help` exits 0.
+3. `scripts\smoke_test_no_python.ps1` passes (section 1).
+4. A scan of a mock SSH banner (`OpenSSH 8.9p1`) on 127.0.0.1 identifies the
+   service and reports CVEs from a local mock NVD. The workflow points
+   `services.nvd.nist.gov` at 127.0.0.1 in the runner's hosts file, so the
+   live NVD API is never called; the mock answers with the hand-written
+   fixture `.github/ci/nvd_openssh_8.9p1.json` (two made-up CRITICAL CVEs),
+   and the device must be rated high or critical.
+
+If every check passes, `iot-scanner.exe` and `iot-scanner.exe.sha256` are
+uploaded as the run's `iot-scanner-v0.1.0-windows-exe` artifact (kept 90
+days; downloading it needs a GitHub sign-in).
+
+This does **not** replace section 2 or `SMOKE_TEST.md`: the runner has
+Python installed, and the CVE check uses a mock NVD, not the real one.
+Issue #5 stays open until a clean-machine run passes.

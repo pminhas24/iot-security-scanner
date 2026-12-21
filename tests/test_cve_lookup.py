@@ -19,7 +19,6 @@ import requests
 
 REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(REPO_ROOT, 'src')
-sys.path.insert(0, SRC)
 
 if 'scanner' not in sys.modules:
     _pkg = types.ModuleType('scanner')
@@ -97,49 +96,162 @@ def _reset_and_capture_sleep(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# CPE match path
+# CPE path: NVD applies its own version ranges (#28)
 # ---------------------------------------------------------------------------
 
-def test_cpe_path_uses_virtual_match_string(monkeypatch):
-    cpe = "cpe:2.3:a:openbsd:openssh:8.9p1:*:*:*:*:*:*:*"
-    calls = _patch_get(monkeypatch, _payload(_cve("CVE-2024-0001", score=7.5)))
-
-    cve_lookup.lookup_cves("OpenSSH", "8.9p1", cpe)
-
-    assert calls[0]["params"].get("virtualMatchString") == cpe
-    assert "keywordSearch" not in calls[0]["params"]
+_OPENSSH_CPE = "cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*"
 
 
-def test_cpe_path_returns_vuln_detail(monkeypatch):
-    _patch_get(monkeypatch, _payload(
-        _cve("CVE-2024-0001", score=7.5, description="RCE in service.")
-    ))
+def _ranged(cve_id, score, criteria, **bounds):
+    """An NVD 'cve' whose configuration is one vulnerable cpeMatch entry."""
+    cve = _cve(cve_id, score=score)
+    cve["configurations"] = [{"nodes": [{"cpeMatch": [
+        {"criteria": criteria, "vulnerable": True, **bounds}
+    ]}]}]
+    return cve
 
-    results = cve_lookup.lookup_cves(
-        "OpenSSH", "8.9p1", "cpe:2.3:a:openbsd:openssh:8.9p1:*:*:*:*:*:*:*"
-    )
+
+def test_cpe_path_asks_nvd_by_cpe_name_for_vulnerable_matches(monkeypatch):
+    calls = _patch_get(monkeypatch, _payload())
+
+    cve_lookup.lookup_cves("OpenSSH", "8.9p1", _OPENSSH_CPE)
+
+    params = calls[0]["params"]
+    # cpeName + isVulnerable makes NVD evaluate its version ranges for us.
+    assert params.get("cpeName") == _OPENSSH_CPE
+    assert "isVulnerable" in params
+    assert "keywordSearch" not in params
+    assert "virtualMatchString" not in params
+
+
+def test_range_based_cve_is_reported_as_a_version_match(monkeypatch):
+    # The whole point of #28: this CVE names no exact version, only
+    # "OpenSSH before 9.6". The old keyword filter dropped it.
+    _patch_get(monkeypatch, _payload(_ranged(
+        "CVE-2023-48795", 5.9,
+        "cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*",
+        versionEndExcluding="9.6",
+    )))
+
+    results = cve_lookup.lookup_cves("OpenSSH", "8.9p1", _OPENSSH_CPE)
 
     assert len(results) == 1
     v = results[0]
     assert isinstance(v, VulnerabilityDetail)
     assert v.vuln_type == "cve_match"
-    assert "CVE-2024-0001" in v.details
-    assert "RCE in service." in v.details
-    assert v.severity == Severity.HIGH
-
-
-def test_cpe_path_does_not_filter_by_version(monkeypatch):
-    # CPE path trusts NVD's match; even with no matching version in the
-    # configurations, the result is kept (unlike the keyword fallback).
-    _patch_get(monkeypatch, _payload(
-        _cve("CVE-2024-0009", score=5.0, cpe_criteria="cpe:2.3:a:x:y:1.0:*")
-    ))
-
-    results = cve_lookup.lookup_cves(
-        "y", "9.9.9", "cpe:2.3:a:x:y:9.9.9:*:*:*:*:*:*:*"
+    assert v.severity == Severity.MEDIUM
+    assert v.details.startswith(
+        "CVE-2023-48795: may be affected (based on version): "
     )
 
+
+def test_exact_version_cve_is_reported_as_a_version_match(monkeypatch):
+    _patch_get(monkeypatch, _payload(_ranged(
+        "CVE-2021-41773", 9.8,
+        "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*",
+    )))
+
+    results = cve_lookup.lookup_cves(
+        "Apache", "2.4.49", "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*"
+    )
+
+    assert [v.vuln_type for v in results] == ["cve_match"]
+    assert results[0].severity == Severity.CRITICAL
+
+
+def test_cve_listed_against_every_version_is_lower_confidence(monkeypatch):
+    # Real example: CVE-2008-3844 (CVSS 9.3) is about trojaned Red Hat
+    # packages from 2008, but NVD records it against openssh with no
+    # version bounds at all, so it comes back for every OpenSSH ever.
+    _patch_get(monkeypatch, _payload(_ranged(
+        "CVE-2008-3844", 9.3, "cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*",
+    )))
+
+    results = cve_lookup.lookup_cves("OpenSSH", "8.9p1", _OPENSSH_CPE)
+
     assert len(results) == 1
+    assert results[0].vuln_type == "cve_possible"
+    assert "lower confidence" in results[0].details
+    assert "every version" in results[0].details
+
+
+def test_version_bound_on_any_entry_for_our_product_counts(monkeypatch):
+    # Mixed configuration: an unbounded entry for another product and a
+    # bounded one for ours. Ours is what matters.
+    cve = _cve("CVE-2020-0001", score=7.5)
+    cve["configurations"] = [{"nodes": [{"cpeMatch": [
+        {"criteria": "cpe:2.3:o:redhat:enterprise_linux:*:*:*:*:*:*:*:*",
+         "vulnerable": True},
+        {"criteria": "cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*",
+         "vulnerable": True, "versionStartIncluding": "8.5",
+         "versionEndExcluding": "9.8"},
+    ]}]}]
+    _patch_get(monkeypatch, _payload(cve))
+
+    results = cve_lookup.lookup_cves("OpenSSH", "8.9p1", _OPENSSH_CPE)
+
+    assert results[0].vuln_type == "cve_match"
+
+
+def test_cve_with_no_readable_configuration_is_lower_confidence(monkeypatch):
+    _patch_get(monkeypatch, _payload(_cve("CVE-2024-0009", score=5.0)))
+
+    results = cve_lookup.lookup_cves("OpenSSH", "8.9p1", _OPENSSH_CPE)
+
+    assert results[0].vuln_type == "cve_possible"
+
+
+def test_wording_never_says_vulnerable(monkeypatch):
+    _patch_get(monkeypatch, _payload(
+        _ranged("CVE-A", 9.8, "cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*",
+                versionEndExcluding="9.6"),
+        _ranged("CVE-B", 9.3, "cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*"),
+    ))
+    results = cve_lookup.lookup_cves("OpenSSH", "8.9p1", _OPENSSH_CPE)
+    _patch_get(monkeypatch, _payload(_cve(
+        "CVE-C", score=5.0,
+        cpe_criteria="cpe:2.3:a:vendor:thing:1.4.55:*:*:*:*:*:*:*")))
+    results += cve_lookup.lookup_cves("thing", "1.4.55", None)
+
+    assert len(results) == 3
+    for v in results:
+        # Our own words (the NVD description is theirs, and is "A
+        # vulnerability." in this fixture - strip it before checking).
+        ours = (v.details.replace("A vulnerability.", "") + v.remediation).lower()
+        assert "may be affected" in ours
+        assert "vulnerable" not in ours
+        assert "is affected" not in ours
+
+
+def test_cpe_rejected_by_nvd_falls_back_to_keyword_search(monkeypatch):
+    # A CPE name NVD refuses (HTTP 404) must not become "lookup
+    # unavailable" for that service on every scan; ask by keyword instead.
+    calls = []
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        calls.append(dict(params or {}))
+        if "cpeName" in (params or {}):
+            return FakeResponse({}, status=404)
+        return FakeResponse(_payload(_cve(
+            "CVE-KW", score=5.0,
+            cpe_criteria="cpe:2.3:a:f5:nginx:1.18.0:*:*:*:*:*:*:*")))
+
+    monkeypatch.setattr(cve_lookup.requests, "get", fake_get)
+
+    results = cve_lookup.lookup_cves(
+        "nginx", "1.18.0", "cpe:2.3:a:f5:nginx:1.18.0:*:*:*:*:*:*:*"
+    )
+
+    assert [("cpeName" in c, "keywordSearch" in c) for c in calls] == [
+        (True, False), (False, True),
+    ]
+    assert [v.vuln_type for v in results] == ["cve_possible"]
+
+
+def test_cpe_path_failure_other_than_404_is_still_a_failed_lookup(monkeypatch):
+    _status_get(monkeypatch, 503)
+    with pytest.raises(cve_lookup.CveLookupError):
+        cve_lookup.lookup_cves("OpenSSH", "8.9p1", _OPENSSH_CPE)
 
 
 # ---------------------------------------------------------------------------
@@ -155,7 +267,30 @@ def test_keyword_fallback_uses_keyword_search(monkeypatch):
     cve_lookup.lookup_cves("lighttpd", "1.4.55", None)
 
     assert calls[0]["params"].get("keywordSearch") == "lighttpd 1.4.55"
-    assert "virtualMatchString" not in calls[0]["params"]
+    assert "cpeName" not in calls[0]["params"]
+
+
+def test_keyword_fallback_results_are_labelled_lower_confidence(monkeypatch):
+    _patch_get(monkeypatch, _payload(
+        _cve("CVE-2024-0002", score=5.0,
+             cpe_criteria="cpe:2.3:a:vendor:thing:1.4.55:*:*:*:*:*:*:*")
+    ))
+
+    results = cve_lookup.lookup_cves("thing", "1.4.55", None)
+
+    assert results[0].vuln_type == "cve_possible"
+    assert "lower confidence" in results[0].details
+    assert "product name and version text" in results[0].details
+
+
+def test_keyword_fallback_matches_the_whole_version_not_a_prefix(monkeypatch):
+    # "2.4.4" must not match a CVE recorded against "2.4.49".
+    _patch_get(monkeypatch, _payload(
+        _cve("CVE-OTHER", score=9.8,
+             cpe_criteria="cpe:2.3:a:vendor:thing:2.4.49:*:*:*:*:*:*:*")
+    ))
+
+    assert cve_lookup.lookup_cves("thing", "2.4.4", None) == []
 
 
 def test_keyword_fallback_filters_out_non_matching_version(monkeypatch):
@@ -214,6 +349,14 @@ def test_cvss_version_precedence_prefers_v31(monkeypatch):
         },
     )
     assert cve_lookup._extract_cvss_score(cve) == 5.0
+
+
+def test_cvss_v4_is_used_when_no_v3_score_exists(monkeypatch):
+    cve = _cve(
+        "CVE-2025-0001", score=9.3, metric="cvssMetricV40",
+        extra_metrics={"cvssMetricV2": [{"cvssData": {"baseScore": 5.0}}]},
+    )
+    assert cve_lookup._extract_cvss_score(cve) == 9.3
 
 
 def test_cvss_falls_back_to_v2_when_only_v2_present(monkeypatch):
@@ -275,16 +418,129 @@ def test_throttle_sleeps_remaining_gap(monkeypatch, _reset_and_capture_sleep):
 
 
 # ---------------------------------------------------------------------------
-# Graceful failure
+# Failure is not "no CVEs" (#20)
+#
+# A lookup that could not be completed must be distinguishable from a
+# lookup that completed and matched nothing: the first raises
+# CveLookupError, the second returns []. Callers must never treat the
+# first as a clean result.
 # ---------------------------------------------------------------------------
 
-def test_http_error_returns_empty_list(monkeypatch):
+_CPE = "cpe:2.3:a:x:x:1:*:*:*:*:*:*:*"
+
+
+def _raising_get(monkeypatch, exc):
     def boom(url, params=None, headers=None, timeout=None):
-        raise requests.exceptions.ConnectionError("network down")
+        raise exc
 
     monkeypatch.setattr(cve_lookup.requests, "get", boom)
 
-    results = cve_lookup.lookup_cves(
-        "x", "1", "cpe:2.3:a:x:x:1:*:*:*:*:*:*:*"
+
+def _status_get(monkeypatch, status):
+    def fake_get(url, params=None, headers=None, timeout=None):
+        return FakeResponse({}, status=status)
+
+    monkeypatch.setattr(cve_lookup.requests, "get", fake_get)
+
+
+def test_successful_lookup_with_no_matches_returns_empty_list(monkeypatch):
+    _patch_get(monkeypatch, _payload())
+    assert cve_lookup.lookup_cves("x", "1", _CPE) == []
+
+
+def test_timeout_raises_lookup_error(monkeypatch):
+    _raising_get(monkeypatch, requests.exceptions.Timeout("read timed out"))
+    with pytest.raises(cve_lookup.CveLookupError) as excinfo:
+        cve_lookup.lookup_cves("x", "1", _CPE)
+    assert "timed out" in str(excinfo.value)
+
+
+def test_connection_error_raises_lookup_error(monkeypatch):
+    _raising_get(
+        monkeypatch, requests.exceptions.ConnectionError("network down")
     )
-    assert results == []
+    with pytest.raises(cve_lookup.CveLookupError):
+        cve_lookup.lookup_cves("x", "1", _CPE)
+
+
+def test_http_server_error_raises_lookup_error(monkeypatch):
+    _status_get(monkeypatch, 503)
+    with pytest.raises(cve_lookup.CveLookupError) as excinfo:
+        cve_lookup.lookup_cves("x", "1", _CPE)
+    assert "503" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_rate_limit_response_raises_lookup_error(monkeypatch, status):
+    # NVD answers 403 when its rate limit is exceeded; 429 is the generic
+    # "too many requests" status.
+    _status_get(monkeypatch, status)
+    with pytest.raises(cve_lookup.CveLookupError) as excinfo:
+        cve_lookup.lookup_cves("x", "1", _CPE)
+    assert "rate limit" in str(excinfo.value)
+
+
+def test_unparseable_response_raises_lookup_error(monkeypatch):
+    class BadJson(FakeResponse):
+        def json(self):
+            raise ValueError("not json")
+
+    monkeypatch.setattr(
+        cve_lookup.requests, "get",
+        lambda url, params=None, headers=None, timeout=None: BadJson({}),
+    )
+    with pytest.raises(cve_lookup.CveLookupError):
+        cve_lookup.lookup_cves("x", "1", _CPE)
+
+
+def test_keyword_path_failure_also_raises(monkeypatch):
+    _raising_get(monkeypatch, requests.exceptions.Timeout("read timed out"))
+    with pytest.raises(cve_lookup.CveLookupError):
+        cve_lookup.lookup_cves("OpenSSH", "8.9p1", None)
+
+
+@pytest.mark.parametrize("body", [
+    {},                                   # no "vulnerabilities" key at all
+    {"message": "Service overloaded"},    # error-shaped body with HTTP 200
+    {"error": "rate limited"},
+    {"vulnerabilities": None},
+    {"vulnerabilities": "oops"},
+    {"vulnerabilities": ["not-an-object"]},
+    {"vulnerabilities": [{"cve": "not-an-object"}]},
+])
+def test_http_200_without_a_valid_result_list_raises(monkeypatch, body):
+    # A 200 whose body is not a real result set is a failed lookup, not
+    # "no CVEs" - otherwise it would be cached as clean for a week.
+    _patch_get(monkeypatch, body)
+    with pytest.raises(cve_lookup.CveLookupError):
+        cve_lookup.lookup_cves("x", "1", _CPE)
+
+
+def test_cpe_rejected_and_keyword_finds_nothing_is_not_a_clean_result(
+    monkeypatch,
+):
+    # NVD does not know this exact version (HTTP 404 on the CPE name) and
+    # the exact-version keyword search is empty. That is "could not
+    # check", never "no CVEs": the keyword search misses range-based CVEs.
+    def fake_get(url, params=None, headers=None, timeout=None):
+        if "cpeName" in (params or {}):
+            return FakeResponse({}, status=404)
+        return FakeResponse(_payload())
+
+    monkeypatch.setattr(cve_lookup.requests, "get", fake_get)
+
+    with pytest.raises(cve_lookup.CveNotListedError) as raised:
+        cve_lookup.lookup_cves(
+            "nginx", "1.99.0", "cpe:2.3:a:f5:nginx:1.99.0:*:*:*:*:*:*:*"
+        )
+    assert isinstance(raised.value, cve_lookup.CveLookupError)
+    assert "does not list" in str(raised.value)
+
+
+def test_cvss_score_is_kept_on_the_finding(monkeypatch):
+    _patch_get(monkeypatch, _payload(_cve(
+        "CVE-SCORED", score=9.1,
+        cpe_criteria="cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*")))
+    results = cve_lookup.lookup_cves("OpenSSH", "8.9p1", _OPENSSH_CPE)
+    assert results[0].cvss_score == 9.1
+    assert results[0].to_dict()["cvss_score"] == 9.1

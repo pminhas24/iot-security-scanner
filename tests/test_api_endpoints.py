@@ -4,7 +4,6 @@ import types
 import pytest
 
 _SRC = os.path.join(os.path.dirname(__file__), '..', 'src')
-sys.path.insert(0, _SRC)
 
 # Lightweight 'scanner' package stub so importing database.db_manager (which
 # imports scanner.models) doesn't pull in the whole scanner runtime
@@ -221,11 +220,12 @@ def test_scan_passes_dry_run_to_vulnerability_checker(client):
     assert captured.get("vc_kwargs") == {"dry_run": True}
 
 
-def test_scan_without_cve_lookup_passes_no_cache(client):
+def test_scan_with_cve_lookup_switched_off_passes_no_cache(client):
     from unittest.mock import patch
     import sys
 
-    # enable_cve_lookup defaults to False; behavior is unchanged.
+    client.post("/api/settings", json={"enable_cve_lookup": False})
+
     captured = {}
     with patch.dict(sys.modules, _mock_scan_modules(captured)):
         _start_scan_and_wait(client, captured, "vc_kwargs")
@@ -233,14 +233,84 @@ def test_scan_without_cve_lookup_passes_no_cache(client):
     assert "cve_cache" not in captured.get("vc_kwargs", {})
 
 
-def test_scan_with_cve_lookup_passes_cache(client):
+def test_scan_passes_cve_cache_by_default(client):
     from unittest.mock import patch
     import sys
 
-    client.post("/api/settings", json={"enable_cve_lookup": True})
-
+    # No settings saved: CVE lookup is on by default (#13).
     captured = {}
     with patch.dict(sys.modules, _mock_scan_modules(captured)):
         _start_scan_and_wait(client, captured, "vc_kwargs")
 
     assert captured.get("vc_kwargs", {}).get("cve_cache") is not None
+
+
+def test_scan_enables_banner_fingerprinting(client):
+    from unittest.mock import patch
+    import sys
+
+    captured = {}
+    modules = _mock_scan_modules(captured)
+    with patch.dict(sys.modules, modules):
+        _start_scan_and_wait(client, captured, "vc_kwargs")
+
+    # Without fingerprinting the CVE lookup has no product/version (#13).
+    modules["scanner.port_scanner"].PortScanner.assert_called_once_with(
+        fingerprint=True
+    )
+
+
+def test_dashboard_flags_device_whose_cve_lookup_failed(tmp_path, monkeypatch):
+    """
+    #20: a device whose CVE lookup could not be completed must not look
+    clean. It scores 0 / "low", so the device list has to say the CVE
+    check is incomplete, and the detail page has to show why.
+    """
+    from api.app import create_app
+    from database.db_manager import DatabaseManager
+    from scanner.models import (
+        DeviceScanResult, PortInfo, PortScanResult, Severity,
+        VulnerabilityDetail, VulnerabilityReport,
+    )
+    from scanner.network_discovery import DiscoveredDevice
+
+    def _result(ip, vulnerabilities):
+        port = PortInfo(port=8000, service="http-alt", product="lighttpd",
+                        version="1.4.55")
+        return DeviceScanResult(
+            device=DiscoveredDevice(ip_address=ip),
+            port_scan=PortScanResult(ip_address=ip, open_ports=[port]),
+            vulnerability_report=VulnerabilityReport(
+                ip_address=ip, vulnerabilities=vulnerabilities,
+            ),
+        )
+
+    unavailable = VulnerabilityDetail(
+        vuln_type="cve_lookup_unavailable", severity=Severity.INFO,
+        details=("CVE lookup unavailable for lighttpd 1.4.55 on port 8000 "
+                 "(NVD request timed out). This service was NOT checked "
+                 "against known CVEs."),
+        port=8000,
+    )
+    db_path = str(tmp_path / "dash.db")
+    with DatabaseManager(db_type="sqlite", db_path=db_path) as db:
+        db.initialize_schema()
+        db.save_scan(
+            network_range="10.0.0.0/24", scan_type="full",
+            results=[
+                _result("10.0.0.5", [unavailable]),
+                _result("10.0.0.6", []),
+            ],
+        )
+
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
+    app = create_app({"db_type": "sqlite", "db_path": db_path})
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        index = c.get("/").get_data(as_text=True)
+        detail = c.get("/device/10.0.0.5").get_data(as_text=True)
+
+    # Exactly one of the two devices is flagged on the list page.
+    assert index.count("CVE check incomplete") == 1
+    assert "CVE lookup unavailable for lighttpd 1.4.55" in detail
+    assert "No vulnerabilities detected" not in detail

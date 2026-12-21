@@ -2,13 +2,18 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v1.0-prep, overnight]
   pull_request:
-    branches: [main]
+    branches: [main, v1.0-prep]
+  workflow_dispatch:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -21,6 +26,12 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements.txt
+
+      # The tests import scanner/database/api/cli as installed packages
+      # (the sys.path hacks were removed in #10), so the project itself
+      # has to be installed, not just its requirements.
+      - name: Install the project
+        run: pip install -e .
 
       - name: Run tests
         run: python -m pytest tests/

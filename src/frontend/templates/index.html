@@ -57,6 +57,14 @@
             <span class="px-2 py-0.5 rounded text-xs font-semibold uppercase {{ badge }}">
               {{ risk }}
             </span>
+            {# A failed NVD lookup scores nothing, so say so here: without
+               this a device that was never checked would read as clean. #}
+            {% if device.vulnerabilities | selectattr('vuln_type', 'equalto', 'cve_lookup_unavailable') | list %}
+            <div class="mt-1 text-xs text-amber-400"
+                 title="The CVE lookup did not complete for at least one service on this device. Open the device for details, then scan again.">
+              CVE check incomplete
+            </div>
+            {% endif %}
           </td>
         </tr>
         {% endfor %}

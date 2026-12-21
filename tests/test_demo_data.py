@@ -14,8 +14,6 @@ import types
 
 REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(REPO_ROOT, 'src')
-sys.path.insert(0, SRC)
-sys.path.insert(0, REPO_ROOT)
 
 # Register a lightweight 'scanner' package stub *before* importing
 # scanner.models. The real scanner/__init__.py eagerly imports the whole
