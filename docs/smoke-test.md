@@ -23,7 +23,9 @@ checker runs in the frozen exe, not just that the binary starts).
 Since #19 this no longer proves the paramiko/cryptography/bcrypt bundle
 works: paramiko is imported only when a live SSH credential test runs, and
 a dry run returns before that. The manual step 4.4 in `SMOKE_TEST.md` covers
-it for now; automating it is tracked in #22.
+it for now; automating it is tracked in #22. The GitHub Actions build (section
+4) checks that paramiko, cryptography, bcrypt and PyNaCl are inside the exe,
+but it does not import them at runtime, so #22 stays open.
 
 This is fast (seconds) and catches anything that shells out to `python`/`py`
 or otherwise reaches outside the frozen bundle. It does **not** prove the
@@ -87,3 +89,28 @@ Port 8022 is not a credential-test port, so no logins are attempted. This
 is the only check of the frozen exe's certificate-verified HTTPS, and it is
 run by hand; it needs internet access. See step 4.5 of `SMOKE_TEST.md` for the
 expected output and how to read a "lookup unavailable" result.
+
+## 4. GitHub Actions build (`.github/workflows/build-exe.yml`)
+
+Every push to `v1.0-prep` (and every pull request into it or `main`) builds
+the exe on a `windows-latest` runner with `scripts\release.ps1`, then checks
+the frozen build:
+
+1. The CVE lookup modules, `requests`, `paramiko`, `cryptography`, `bcrypt`
+   and `nacl` are in the bundle (read from PyInstaller's `PYZ-00.toc`).
+2. `iot-scanner.exe --help` exits 0.
+3. `scripts\smoke_test_no_python.ps1` passes (section 1).
+4. A scan of a mock SSH banner (`OpenSSH 8.9p1`) on 127.0.0.1 identifies the
+   service and reports CVEs from a local mock NVD. The workflow points
+   `services.nvd.nist.gov` at 127.0.0.1 in the runner's hosts file, so the
+   live NVD API is never called; the mock answers with the hand-written
+   fixture `.github/ci/nvd_openssh_8.9p1.json` (two made-up CRITICAL CVEs),
+   and the device must be rated high or critical.
+
+If every check passes, `iot-scanner.exe` and `iot-scanner.exe.sha256` are
+uploaded as the run's `iot-scanner-v0.1.0-windows-exe` artifact (kept 90
+days; downloading it needs a GitHub sign-in).
+
+This does **not** replace section 2 or `SMOKE_TEST.md`: the runner has
+Python installed, and the CVE check uses a mock NVD, not the real one.
+Issue #5 stays open until a clean-machine run passes.

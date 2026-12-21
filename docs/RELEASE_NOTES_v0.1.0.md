@@ -166,6 +166,12 @@ compare them for you:
 This prints `True` when they match. In Command Prompt,
 `certutil -hashfile iot-scanner.exe SHA256` prints the same hash.
 
+The SHA-256 of the published `iot-scanner.exe` is:
+
+```
+<SHA-256: paste the hash from iot-scanner.exe.sha256 when publishing>
+```
+
 **If the hashes do not match, do not run the file.** Delete it and download it
 again.
 

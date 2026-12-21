@@ -14,7 +14,7 @@ IoT Security Scanner performs end-to-end security assessment of network-connecte
 
 ## Features
 
-- **Host Discovery** — Ping-sweep any subnet with auto-detected network CIDR
+- **Host Discovery** — TCP sweep (no ICMP) of any subnet, with auto-detected network CIDR
 - **Port Scanning** — TCP-connect port scan that flags dangerous protocols. During a vulnerability check it also reads each open port's banner to identify the software and version running there (SSH, FTP and plain-HTTP servers)
 - **Device Fingerprinting** — Layered classification (hostname patterns, HTTP headers, UPnP/SSDP, port profiles) covering 12 device types (11 plus "unknown") and 130+ signatures (76 vendor, 23 hostname, 14 HTTP server, 18 port hints); the vendor table is keyed on MAC vendor and never fires, since host discovery no longer learns MAC addresses
 - **Vulnerability Detection** — Default credential testing (SSH, Telnet, HTTP Basic Auth) with rate limiting and dry-run safety mode

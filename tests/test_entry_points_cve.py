@@ -190,6 +190,38 @@ def test_cli_vuln_check_fingerprints_and_reports_a_cve(
     assert results[0]["vulnerability_report"]["risk_level"] == "high"
 
 
+def test_cli_two_critical_cves_are_never_rated_medium(
+    monkeypatch, capsys, tmp_path, fake_network, nvd
+):
+    """The real-exe case from #26 through cli.main(): two CRITICAL CVEs.
+
+    Two CRITICAL CVE findings hit the CVE score cap (30 points), which on
+    its own is the "medium" band. Before the fix the exe showed exactly
+    that ("30/100 (MEDIUM)"). Recorded-style NVD payload, no real request.
+    """
+    payload = _nvd_match("8.9p1")
+    second = json.loads(json.dumps(payload["vulnerabilities"][0]))
+    second["cve"]["id"] = "CVE-2022-88888"
+    payload["vulnerabilities"].append(second)
+    monkeypatch.setattr(
+        requests, "get",
+        lambda url, params=None, headers=None, timeout=None: (
+            nvd.calls.append(dict(params or {})) or _NvdResponse(payload)
+        ),
+    )
+
+    out, results = _run_cli(monkeypatch, capsys, tmp_path, "--vuln-check")
+
+    cves = [f for f in _findings(results) if f["type"] == "cve_match"]
+    assert len(cves) == 2
+    assert all(f["severity"].upper() == "CRITICAL" for f in cves)
+    report = results[0]["vulnerability_report"]
+    assert report["risk_level"] in ("high", "critical")
+    assert report["risk_score"] >= 50
+    assert "(MEDIUM)" not in out
+    assert "(LOW)" not in out
+
+
 def test_cli_reports_lookup_unavailable_when_nvd_times_out(
     monkeypatch, capsys, tmp_path, fake_network, nvd
 ):
