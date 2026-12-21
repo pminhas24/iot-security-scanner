@@ -7,7 +7,7 @@ def test_load_returns_defaults_when_no_file(tmp_path, monkeypatch):
     result = config.load()
     assert result["subnet"] == ""
     assert result["scan_depth"] == "full"
-    assert result["dry_run"] is False
+    assert result["dry_run"] is True  # no logins until turned off
     assert result["custom_ports"] == ""
     assert result["enable_cve_lookup"] is True  # on by default (#13)
 

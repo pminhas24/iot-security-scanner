@@ -27,6 +27,10 @@ USER scanner
 # I/O-bound (network/DB) workload and keep the long-lived SSE stream alive
 # without spawning memory-hungry processes. Scan state lives in the DB, so
 # any worker can serve /api/scan/status and /api/scan/stream.
+#
+# Bound to 127.0.0.1 because the dashboard has no login. With the host
+# networking in docker-compose.yml that means the Docker host only; see
+# that file for opening it to the network on purpose.
 CMD ["gunicorn", "--workers", "2", "--threads", "4", \
-     "--bind", "0.0.0.0:5000", "--timeout", "120", \
+     "--bind", "127.0.0.1:5000", "--timeout", "120", \
      "api.app:create_app()"]

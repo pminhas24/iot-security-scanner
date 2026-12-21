@@ -301,13 +301,13 @@ def seed_demo_data(db_path: str, reseed: bool = False) -> None:
 # Run modes
 # ---------------------------------------------------------------------------
 
-def run_server(db_path: str, port: int, debug: bool) -> None:
+def run_server(db_path: str, port: int) -> None:
     from api.app import create_app
 
     app = create_app({"db_type": "sqlite", "db_path": db_path})
     print(f"\n  Open http://localhost:{port}/ in your browser")
     print("  Press Ctrl+C to stop\n")
-    app.run(host="0.0.0.0", port=port, debug=debug, use_reloader=False)
+    app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False)
 
 
 def run_tests(extra_args: list) -> None:
@@ -331,7 +331,6 @@ def main() -> None:
     parser.add_argument("--db", default=DEMO_DB, help="SQLite database path")
     parser.add_argument("--reseed", action="store_true", help="Drop and recreate demo data")
     parser.add_argument("--no-seed", action="store_true", help="Skip seeding — use existing DB")
-    parser.add_argument("--debug", action="store_true", help="Enable Flask debug mode")
     parser.add_argument("--test", action="store_true", help="Run test suite instead of server")
     args, remaining = parser.parse_known_args()
 
@@ -346,7 +345,7 @@ def main() -> None:
     if not args.no_seed:
         seed_demo_data(args.db, reseed=args.reseed)
 
-    run_server(args.db, args.port, args.debug)
+    run_server(args.db, args.port)
 
 
 if __name__ == "__main__":

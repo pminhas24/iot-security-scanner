@@ -319,7 +319,10 @@ def test_dashboard_scan_fingerprints_and_reports_a_cve(
     with app.test_client() as client:
         # Default settings: CVE lookup is on without being asked for.
         assert client.get("/api/settings").get_json()["enable_cve_lookup"] is True
-        client.post("/api/settings", json={"custom_ports": str(BANNER_PORT)})
+        # Dry run is on by default and skips the lookup, so turn it off.
+        client.post("/api/settings", json={
+            "custom_ports": str(BANNER_PORT), "dry_run": False,
+        })
 
         started = client.post("/api/scan/start", json={
             "network_range": f"{TARGET}/32", "scan_type": "full",

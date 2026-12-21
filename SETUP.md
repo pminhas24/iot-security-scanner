@@ -48,6 +48,14 @@ Your results are saved and will be there next time you start.
 
 ---
 
+## Who Can Open the Dashboard
+
+Only the computer running it. The dashboard has no login, so it listens on `127.0.0.1` by default.
+
+To let other devices on your network open it, uncomment the `command:` line in `docker-compose.yml`, which starts it with `--web-host 0.0.0.0`. Anyone who can reach it can then read your results and start scans.
+
+---
+
 ## Settings
 
 Click **⚙ Settings** in the top-right corner to adjust:
@@ -55,16 +63,19 @@ Click **⚙ Settings** in the top-right corner to adjust:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | Subnet | Auto-detected | The network range to scan (e.g. `192.168.1.0/24`) |
-| Scan Depth | Full | Full runs all checks; Quick only discovers hosts and open ports |
+| Scan Depth | Full | Full runs all checks; Quick checks ports and known CVEs but never tests passwords |
 | Custom Ports | — | Override the default port list (comma-separated) |
-| Dry Run | Off | Shows what would be tested without making any connections |
+| Dry Run | On | Password tests and CVE lookups only run when this is off. While it is on, the password tests are listed but no login is attempted; discovery and port scanning still connect to devices |
 
 ---
 
 ## Windows & Mac Note
 
-Docker on Windows and Mac runs inside a virtual machine. This means:
+Docker on Windows and Mac runs inside a virtual machine. If `http://localhost:5000` does not open, turn on host networking in Docker Desktop's settings, or follow the Docker Desktop comments in `docker-compose.yml` to publish the port to this computer only.
 
+This also means:
+
+- Auto-detect may find Docker's own network instead of yours. If so, enter your subnet in **⚙ Settings**
 - The scanner **can** discover devices and open ports via TCP
 - MAC addresses and vendor names **will not appear** (ARP is not accessible through the VM)
 - For full MAC/vendor data, run on a Linux machine
@@ -95,7 +106,7 @@ docker compose down -v
 ## Troubleshooting
 
 **"Address already in use" on port 5000**
-Another app is using port 5000. Edit `docker-compose.yml`, change `5000:5000` to `5001:5000`, then open `http://localhost:5001`.
+Another app is using port 5000. Edit the `--bind` line in `Dockerfile` to `127.0.0.1:5001`, run `docker compose up --build`, then open `http://localhost:5001`. If you use the `ports:` lines in `docker-compose.yml` instead, change them to `127.0.0.1:5001:5000`.
 
 **Scan finds 0 devices**
 - Make sure your machine is connected to the network (not VPN-only)

@@ -237,7 +237,8 @@ def test_scan_passes_cve_cache_by_default(client):
     from unittest.mock import patch
     import sys
 
-    # No settings saved: CVE lookup is on by default (#13).
+    # CVE lookup is on by default (#13), but a dry run makes no lookups.
+    client.post("/api/settings", json={"dry_run": False})
     captured = {}
     with patch.dict(sys.modules, _mock_scan_modules(captured)):
         _start_scan_and_wait(client, captured, "vc_kwargs")
