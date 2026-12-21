@@ -23,6 +23,14 @@ Output: `dist/iot-scanner.exe`. `--clean` clears PyInstaller's cache and
 `build/` directory first, so a stale hidden-import list from a previous run
 can't leak into a new build.
 
+### Or let GitHub Actions build it
+
+`.github/workflows/build-exe.yml` builds the same exe on a Windows runner
+for every push to `v1.0-prep` and every pull request into it or `main`,
+checks it (see section 4 of `docs/smoke-test.md`), and uploads
+`iot-scanner.exe` with its `.sha256` as a downloadable artifact on the run.
+The runner has Python installed, so this is not the clean-machine test (#5).
+
 ## Verifying a build before shipping it
 
 ```bash
