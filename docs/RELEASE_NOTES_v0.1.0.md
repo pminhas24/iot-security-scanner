@@ -194,6 +194,11 @@ again.
   match is a version comparison only, so a patched device can still be
   listed; distribution builds are only recognised when the banner names the
   distribution. "No known CVEs found" does not mean a device is safe.
+- **Microsoft's OpenSSH for Windows is not checked properly for CVEs.** Its
+  banner (`OpenSSH_for_Windows_10.4`) is misread, so the version is not
+  recognised and the device can show `no known CVEs found` for that service.
+  Ignore a "no known CVEs found" result for OpenSSH for Windows. This will be
+  fixed in v0.1.1.
 - **The known-vulnerability check needs internet access.** Without it, devices
   are marked `CVE lookup unavailable` rather than clean.
 - **Scans are slow.** About 10 minutes to find the devices on a /24 network (see
