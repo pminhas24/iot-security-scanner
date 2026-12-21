@@ -169,8 +169,10 @@ This prints `True` when they match. In Command Prompt,
 The SHA-256 of the published `iot-scanner.exe` is:
 
 ```
-<SHA-256: paste the hash from iot-scanner.exe.sha256 when publishing>
+a288326e45a4db5f578c64607837985a3e84a6118c4aba5ea4818e4a009a79a0
 ```
+
+It was built by GitHub Actions (run 50883394473) from commit `712509a`.
 
 **If the hashes do not match, do not run the file.** Delete it and download it
 again.
