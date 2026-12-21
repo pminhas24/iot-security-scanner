@@ -1,0 +1,36 @@
+{
+  "resultsPerPage": 2,
+  "startIndex": 0,
+  "totalResults": 2,
+  "format": "NVD_CVE",
+  "version": "2.0",
+  "vulnerabilities": [
+    {
+      "cve": {
+        "id": "CVE-2099-0001",
+        "descriptions": [
+          {"lang": "en", "value": "CI fixture, not a real CVE: remote code execution in OpenSSH."}
+        ],
+        "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": 9.8}}]},
+        "configurations": [{"nodes": [{"cpeMatch": [{
+          "vulnerable": true,
+          "criteria": "cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*",
+          "versionEndExcluding": "9.3"
+        }]}]}]
+      }
+    },
+    {
+      "cve": {
+        "id": "CVE-2099-0002",
+        "descriptions": [
+          {"lang": "en", "value": "CI fixture, not a real CVE: authentication bypass in OpenSSH."}
+        ],
+        "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": 9.1}}]},
+        "configurations": [{"nodes": [{"cpeMatch": [{
+          "vulnerable": true,
+          "criteria": "cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*"
+        }]}]}]
+      }
+    }
+  ]
+}

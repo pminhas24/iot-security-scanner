@@ -1,0 +1,139 @@
+name: Build Windows exe
+
+# Builds the standalone scan-only iot-scanner.exe on a Windows runner,
+# checks that it starts and that the frozen build really fingerprints a
+# service and reports CVEs, then saves the exe and its SHA-256 as a
+# downloadable artifact.
+#
+# This is NOT the clean-machine smoke test (#5): the runner has Python
+# installed. It never publishes a release, never tags, and never calls the
+# live NVD API (see the mock NVD step).
+
+on:
+  push:
+    branches: [v1.0-prep, overnight]
+  pull_request:
+    branches: [main, v1.0-prep]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install pinned runtime and build dependencies
+        run: python -m pip install -r requirements.txt -r requirements-build.txt
+
+      - name: Build the exe and its SHA-256 (scripts/release.ps1)
+        run: .\scripts\release.ps1 -PyInstaller (Get-Command pyinstaller).Source
+
+      - name: Check the bundle carries the CVE and SSH code
+        run: |
+          $toc = Get-Content build\iot-scanner\PYZ-00.toc -Raw
+          $missing = @()
+          foreach ($m in @('scanner.cve_lookup', 'scanner.cve_cache', 'scanner.cpe_map',
+                           'scanner.vulnerability_checker', 'requests', 'paramiko',
+                           'cryptography', 'bcrypt', 'nacl')) {
+            if ($toc -notmatch "'$([regex]::Escape($m))'") { $missing += $m }
+          }
+          if ($missing) { throw "Not bundled in the exe: $($missing -join ', ')" }
+          Write-Host "OK: CVE lookup, SSH (paramiko) and their dependencies are bundled."
+
+      - name: Check the exe starts (--help)
+        run: |
+          $help = & dist\iot-scanner.exe --help
+          if ($LASTEXITCODE -ne 0) { throw "iot-scanner.exe --help exited $LASTEXITCODE" }
+          $help | Write-Host
+          if (-not ($help -match '--vuln-check')) { throw "--help output is missing --vuln-check" }
+
+      - name: Fast no-Python proxy (scripts/smoke_test_no_python.ps1, dry run against 127.0.0.1)
+        run: .\scripts\smoke_test_no_python.ps1
+
+      - name: Fingerprint a mock device and report CVEs from a mock NVD
+        run: |
+          # Point the NVD host name at this runner, so the exe's request can
+          # only ever reach the local mock below, never the real NVD API.
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          Add-Content -Path $hosts -Value "`r`n127.0.0.1 services.nvd.nist.gov"
+          Clear-DnsClientCache
+          $resolved = [System.Net.Dns]::GetHostAddresses('services.nvd.nist.gov') |
+            ForEach-Object { $_.IPAddressToString }
+          if ($resolved -notcontains '127.0.0.1') { throw "hosts override did not take: $resolved" }
+
+          $work = Join-Path $env:RUNNER_TEMP 'mock'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $ca = Join-Path $work 'ca.pem'
+          $log = Join-Path $work 'nvd-requests.log'
+          $python = (Get-Command python).Source
+
+          $ssh = Start-Process -FilePath $python -PassThru -NoNewWindow `
+            -ArgumentList '.github\ci\mock_ssh_banner.py', '8022'
+          $nvd = Start-Process -FilePath $python -PassThru -NoNewWindow `
+            -ArgumentList '.github\ci\mock_nvd_server.py', '--port', '443',
+              '--response', '.github\ci\nvd_openssh_8.9p1.json',
+              '--ca-out', $ca, '--log', $log
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $ca); $i++) { Start-Sleep -Seconds 1 }
+          if (-not (Test-Path $ca)) { throw "mock NVD server did not start" }
+          Start-Sleep -Seconds 2
+
+          try {
+            foreach ($v in 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'https_proxy', 'http_proxy', 'all_proxy') {
+              Remove-Item "Env:\$v" -ErrorAction SilentlyContinue
+            }
+            $env:REQUESTS_CA_BUNDLE = $ca
+            $out = Join-Path $work 'mock-scan.json'
+            & dist\iot-scanner.exe -t 127.0.0.1 -p --ports 8022 --vuln-check -o $out |
+              Tee-Object -Variable printed
+            if ($LASTEXITCODE -ne 0) { throw "exe exited $LASTEXITCODE" }
+          } finally {
+            Remove-Item Env:\REQUESTS_CA_BUNDLE -ErrorAction SilentlyContinue
+            Stop-Process -Id $ssh.Id, $nvd.Id -Force -ErrorAction SilentlyContinue
+          }
+
+          $data = Get-Content $out -Raw | ConvertFrom-Json
+          $device = @($data)[0]
+          $port = @($device.port_scan.open_ports)[0]
+          if ($port.product -ne 'OpenSSH' -or $port.version -ne '8.9p1') {
+            throw "fingerprinting failed: got '$($port.product)' '$($port.version)'"
+          }
+          if (-not (Test-Path $log) -or -not (Get-Content $log)) {
+            throw "the exe never queried the (mock) NVD API"
+          }
+          Get-Content $log | Write-Host
+          $cves = @($device.vulnerability_report.vulnerabilities |
+            Where-Object { $_.type -eq 'cve_match' })
+          if ($cves.Count -lt 2) { throw "expected 2 CVE findings, got $($cves.Count)" }
+          $level = $device.vulnerability_report.risk_level
+          if ($level -notin @('high', 'critical')) {
+            throw "a device with CRITICAL CVEs was rated '$level'"
+          }
+          if (-not (($printed -join "`n") -match 'CVE-2099-0001')) {
+            throw "the CVE is in the JSON but not in the printed report"
+          }
+          Write-Host "OK: exe fingerprinted OpenSSH 8.9p1, reported $($cves.Count) CVEs, rated '$level'."
+
+      - name: Show the SHA-256
+        run: Get-Content dist\iot-scanner.exe.sha256
+
+      - name: Upload the exe and its SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: iot-scanner-v0.1.0-windows-exe
+          path: |
+            dist/iot-scanner.exe
+            dist/iot-scanner.exe.sha256
+          if-no-files-found: error
