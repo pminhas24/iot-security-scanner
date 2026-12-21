@@ -37,6 +37,7 @@ IoT Security Scanner performs end-to-end security assessment of network-connecte
 | Web Framework | `Flask`, `Werkzeug` |
 | Database | `sqlite3` (built-in) |
 | CLI | `argparse` (stdlib) |
+
 ---
 
 ## How It Works
