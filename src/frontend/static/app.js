@@ -1,10 +1,45 @@
 function toggleSettings() {
   const panel = document.getElementById('settings-panel');
   panel.classList.toggle('hidden');
-  if (!panel.classList.contains('hidden')) {
+  const open = !panel.classList.contains('hidden');
+  document.getElementById('settings-btn').setAttribute('aria-expanded', String(open));
+  if (open) {
     _loadSettings();
   }
 }
+
+// Clicking anywhere on a device's row opens it. Its link handles itself, so
+// keyboard use and "open in new tab" work as usual.
+function openRow(event, row) {
+  if (!event.target.closest('a')) {
+    window.location = row.querySelector('a').href;
+  }
+}
+
+// The server writes times in UTC; show them in the reader's own time zone.
+document.querySelectorAll('time.local-time').forEach(el => {
+  const date = new Date(el.dateTime);
+  if (!isNaN(date)) {
+    el.textContent = date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  }
+});
+
+// Whether a scan with these settings would try to log in to devices.
+function _triesPasswords(depth, dryRun) {
+  return (depth || 'full') === 'full' && !dryRun;
+}
+
+function _updatePasswordWarning() {
+  const tries = _triesPasswords(
+    document.getElementById('setting-depth').value,
+    document.getElementById('setting-dryrun').checked,
+  );
+  document.getElementById('password-warning').classList.toggle('hidden', !tries);
+}
+
+['setting-depth', 'setting-dryrun'].forEach(id => {
+  document.getElementById(id).addEventListener('change', _updatePasswordWarning);
+});
 
 function _loadSettings() {
   fetch('/api/settings')
@@ -15,6 +50,7 @@ function _loadSettings() {
       document.getElementById('setting-ports').value = s.custom_ports || '';
       document.getElementById('setting-dryrun').checked = !!s.dry_run;
       document.getElementById('setting-cve').checked = !!s.enable_cve_lookup;
+      _updatePasswordWarning();
       if (!s.subnet) {
         fetch('/api/network/detect')
           .then(r => r.json())
@@ -40,6 +76,9 @@ function saveSettings(e) {
     body: JSON.stringify(settings),
   }).then(() => {
     document.getElementById('settings-panel').classList.add('hidden');
+    const button = document.getElementById('settings-btn');
+    button.setAttribute('aria-expanded', 'false');
+    button.focus();
   });
 }
 
@@ -47,16 +86,26 @@ function startScan() {
   fetch('/api/settings')
     .then(r => r.json())
     .then(settings => {
-      const body = {
+      if (_triesPasswords(settings.scan_depth, settings.dry_run) && !confirm(
+        'This scan will try default passwords on every device it finds.\n\n' +
+        'Only continue on a network you own or have permission to test. ' +
+        'To scan without trying passwords, cancel and turn on Dry Run in Settings.'
+      )) {
+        return;
+      }
+      _requestScan({
         scan_type: settings.scan_depth || 'full',
         network_range: settings.subnet || null,
-      };
-      return fetch('/api/scan/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
       });
-    })
+    });
+}
+
+function _requestScan(body) {
+  fetch('/api/scan/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
     .then(r => r.json())
     .then(data => {
       if (data.error) {

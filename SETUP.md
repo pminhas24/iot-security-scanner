@@ -58,13 +58,13 @@ To let other devices on your network open it, uncomment the `command:` line in `
 
 ## Settings
 
-Click **⚙ Settings** in the top-right corner to adjust:
+Click **Settings** in the top-right corner to adjust:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
 | Subnet | Auto-detected | The network range to scan (e.g. `192.168.1.0/24`) |
-| Scan Depth | Full | Full runs all checks; Quick checks ports and known CVEs but never tests passwords |
-| Custom Ports | — | Override the default port list (comma-separated) |
+| Scan depth | Full | Full runs all checks; Quick checks ports and known CVEs but never tests passwords |
+| Custom ports | — | Override the default port list (comma-separated) |
 | Dry Run | On | Password tests and CVE lookups only run when this is off. While it is on, the password tests are listed but no login is attempted; discovery and port scanning still connect to devices |
 
 ---
@@ -75,7 +75,7 @@ Docker on Windows and Mac runs inside a virtual machine. If `http://localhost:50
 
 This also means:
 
-- Auto-detect may find Docker's own network instead of yours. If so, enter your subnet in **⚙ Settings**
+- Auto-detect may find Docker's own network instead of yours. If so, enter your subnet in **Settings**
 - The scanner **can** discover devices and open ports via TCP
 - MAC addresses and vendor names **will not appear** (ARP is not accessible through the VM)
 - For full MAC/vendor data, run on a Linux machine
