@@ -16,6 +16,7 @@ from flask import Flask, render_template, jsonify, request, abort, Response, str
 from werkzeug.exceptions import HTTPException
 
 from api import host_guard, presentation
+from scanner.port_scanner import parse_ports
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,9 @@ def create_app(
         from database.db_manager import DatabaseManager
         db = DatabaseManager(**app.config["DB_CONFIG"])
         db.connect()
+        # Creates the tables of a new database, which then reads as "no scan
+        # so far", and upgrades one from an older version.
+        db.initialize_schema()
         return db
 
     @app.before_request
@@ -109,9 +113,6 @@ def create_app(
         """Dashboard home page."""
         try:
             db = get_db()
-            # A new database has no tables yet. That means "no scan so far",
-            # not an error to show someone opening the page the first time.
-            db.initialize_schema()
             devices = db.get_all_devices()
             risk_summary = db.get_risk_summary()
             scan_history = db.get_scan_history(limit=5)
@@ -226,7 +227,6 @@ def create_app(
         # check-then-insert race across workers; acceptable at this scale.)
         try:
             guard_db = get_db()
-            guard_db.initialize_schema()
             if guard_db.get_active_scan():
                 guard_db.disconnect()
                 return jsonify({"error": "A scan is already running"}), 409
@@ -243,9 +243,7 @@ def create_app(
         raw_ports = str(saved.get("custom_ports") or "").strip()
         if raw_ports:
             try:
-                custom_ports = [
-                    int(p.strip()) for p in raw_ports.split(",") if p.strip()
-                ]
+                custom_ports = parse_ports(raw_ports)
             except ValueError:
                 logger.warning(
                     f"Ignoring invalid custom_ports setting: {raw_ports!r}"
@@ -274,6 +272,7 @@ def create_app(
                 from scanner.device_fingerprinting import DeviceFingerprinter
                 from scanner.vulnerability_checker import VulnerabilityChecker
                 from scanner.models import DeviceScanResult
+                from scanner.cve_status import cve_check_line
 
                 scan_start = time.time()
 
@@ -304,6 +303,9 @@ def create_app(
                         # repeated scans don't re-query NVD for the same service.
                         vc_kwargs["cve_cache"] = CveCache(db)
                     vc = VulnerabilityChecker(**vc_kwargs)
+                    cve_status = ("skipped (dry run)" if dry_run
+                                  else "on" if enable_cve_lookup
+                                  else "skipped (turned off in Settings)")
 
                     for i, device in enumerate(devices, 1):
                         db.update_scan_progress(
@@ -323,6 +325,7 @@ def create_app(
                         r.vulnerability_report = r.attempt(
                             "vulnerability check", lambda: vc.check(
                                 device, r.port_scan, r.fingerprint))
+                        r.cve_check = cve_check_line(r, cve_status)
                 else:
                     results = [DeviceScanResult(device=d) for d in devices]
 
@@ -374,6 +377,12 @@ def create_app(
         """POST /api/settings - Persist scan settings."""
         from api import config
         data = request.get_json(silent=True) or {}
+        ports = str(data.get("custom_ports") or "").strip()
+        if ports:
+            try:
+                parse_ports(ports)
+            except ValueError as e:
+                return jsonify({"error": f"Custom ports: {e}"}), 400
         try:
             config.save(data)
         except Exception as e:

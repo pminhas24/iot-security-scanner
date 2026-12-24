@@ -44,15 +44,19 @@ def parse_ports(text: str) -> list[int]:
     """
     Parse a comma-separated port list such as "22,80,443".
 
+    Empty entries are skipped, but at least one port has to be left: "scan
+    no ports" would make every device look clean.
+
     Raises:
         ValueError: If an entry is not a port number from 1 to 65535.
     """
     ports = []
-    for entry in text.split(","):
-        entry = entry.strip()
+    for entry in filter(None, map(str.strip, text.split(","))):
         if not (entry.isascii() and entry.isdigit() and 1 <= int(entry) <= 65535):
             raise ValueError(f"{entry!r} is not a port number from 1 to 65535")
         ports.append(int(entry))
+    if not ports:
+        raise ValueError("no port number given")
     return ports
 
 
@@ -164,10 +168,13 @@ class PortScanner:
 
         open_ports: list[PortInfo] = []
         dangerous_ports: list[PortInfo] = []
+        answered = False
 
         for port in ports:
-            if not self._is_port_open(ip_address, port):
-                continue
+            outcome = self._probe(ip_address, port, self.connect_timeout)
+            answered = answered or outcome is not ProbeResult.CLOSED
+            if outcome is not ProbeResult.OPEN:
+                continue  # a refused connection counts as a closed port
             product, version, distro, is_windows = "", "", "", False
             if self.fingerprint:
                 product, version, distro, is_windows = self._fingerprint_port(
@@ -191,6 +198,7 @@ class PortScanner:
             open_ports=open_ports,
             dangerous_ports=dangerous_ports,
             scan_timestamp=timestamp,
+            answered=answered,
         )
 
         logger.info(
@@ -227,14 +235,9 @@ class PortScanner:
                 results.append(PortScanResult(
                     ip_address=ip,
                     scan_timestamp=datetime.now(timezone.utc).isoformat(),
+                    answered=False,
                 ))
         return results
-
-    def _is_port_open(self, ip_address: str, port: int) -> bool:
-        """True only if the probe reports the port OPEN. A REFUSED (RST)
-        counts as closed for a port scan."""
-        result = self._probe(ip_address, port, self.connect_timeout)
-        return result is ProbeResult.OPEN
 
     def _fingerprint_port(
         self, ip_address: str, port: int

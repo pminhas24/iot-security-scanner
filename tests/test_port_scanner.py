@@ -114,12 +114,14 @@ def test_port_open_only_on_probe_open() -> None:
     # the seam that replaced socket-patching; the socket-to-tri-state
     # mapping (incl. REFUSED/timeout) is covered in test_tcp_probe.py.
     open_scanner = _scanner_with_open({80})
-    assert open_scanner._is_port_open("192.168.1.5", 80) is True
+    result = open_scanner.scan_device("192.168.1.5", [22, 80])
+    assert [p.port for p in result.open_ports] == [80] and result.answered
 
     def _refused(ip: str, port: int, timeout: float) -> ProbeResult:
         return ProbeResult.REFUSED
 
-    assert PortScanner(probe=_refused)._is_port_open("192.168.1.5", 80) is False
+    result = PortScanner(probe=_refused).scan_device("192.168.1.5", [80])
+    assert result.open_ports == [] and result.answered
 
 
 # --- opt-in fingerprinting ---------------------------------------------------

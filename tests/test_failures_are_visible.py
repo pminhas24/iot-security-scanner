@@ -10,6 +10,7 @@ import sys
 import time
 from pathlib import Path
 
+import paramiko
 import pytest
 
 import cli
@@ -17,12 +18,14 @@ from api import presentation
 from api.app import create_app
 from database.db_manager import DatabaseError, DatabaseManager
 from login_fakes import install
+from scanner.cve_status import cve_check_line
 from scanner.device_fingerprinting import DeviceFingerprinter
 from scanner.models import (
     DeviceScanResult, PortInfo, PortScanResult, VulnerabilityReport,
 )
 from scanner.network_discovery import DiscoveredDevice, NetworkDiscovery
 from scanner.port_scanner import PortScanner
+from scanner.tcp_probe import ProbeResult
 from scanner.vulnerability_checker import VulnerabilityChecker
 
 IPS = ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
@@ -321,7 +324,7 @@ def test_unidentified_ports_are_counted_in_the_cve_line(known, unknown, expected
     result = DeviceScanResult(DiscoveredDevice("10.0.0.1"),
                               PortScanResult("10.0.0.1", open_ports=ports),
                               vulnerability_report=VulnerabilityReport("10.0.0.1"))
-    assert expected in cli._cve_check_line(result, "on")
+    assert expected in cve_check_line(result, "on")
 
 
 # --- #41: the dashboard ----------------------------------------------------------------
@@ -388,10 +391,150 @@ def test_a_database_from_v0_1_0_still_opens(dashboard, network):
     client, path = dashboard
     old = sqlite3.connect(path)
     schema = DatabaseManager.SQLITE_SCHEMA.replace("'not_assessed'", "'low'")
-    for column in ("not_assessed_reason", "password_check"):
+    for column in ("not_assessed_reason", "password_check", "cve_check"):
         schema = "\n".join(line for line in schema.splitlines() if column not in line)
     old.executescript(schema)
     old.close()
     assert client.get("/").status_code == 200
     dashboard_scan(client)
     assert client.get("/api/devices").get_json()["count"] == 3
+
+
+# --- Found in review -------------------------------------------------------------------
+
+@pytest.mark.parametrize("message", [
+    "Authentication timeout.",
+    "Authentication failed: transport shut down or saw EOF"])
+def test_ssh_that_never_answers_did_not_refuse(monkeypatch, message):
+    # paramiko raises the same class for these as for a wrong password.
+    logins = install(monkeypatch, ssh=lambda u, p: paramiko.AuthenticationException(
+        message))
+    report = check(22)
+    assert logins.total == 3
+    assert report.credential_checks[0].status == "failed"
+    assert report.risk_level == "not_assessed"
+
+
+@pytest.mark.parametrize("result, level", [
+    (ProbeResult.CLOSED, "not_assessed"), (ProbeResult.REFUSED, "low")])
+def test_a_device_that_answers_on_no_port_is_not_assessed(result, level):
+    # E.g. known from the ARP table only, or switched off since the sweep.
+    scan = PortScanner(probe=lambda ip, port, t: result).scan_device(IPS[0])
+    report = VulnerabilityChecker().check(DiscoveredDevice(IPS[0], state="up"), scan)
+    assert report.risk_level == level
+
+
+@pytest.mark.parametrize("status", [400, 403, 500, 503])
+def test_a_web_server_that_only_returns_errors_is_not_low(monkeypatch, status):
+    install(monkeypatch, http_open_status=status)
+    report = check(80)
+    assert report.credential_checks[0].status == "failed"
+    assert report.risk_level == "not_assessed"
+
+
+def test_last_login_is_not_a_refusal(monkeypatch):
+    install(monkeypatch, telnet=lambda u, p: (u, p) == ("admin", "admin"),
+            telnet_welcome=b"\r\nLast login: Thu Dec 24 from 10.0.0.2\r\n# ")
+    report = check(23)
+    assert "default_credentials" in [v.vuln_type for v in report.vulnerabilities]
+
+
+def test_a_name_that_cannot_be_encoded_does_not_end_the_scan(monkeypatch):
+    def broken(*_a, **_kw):
+        raise UnicodeError("label empty or too long")
+
+    monkeypatch.setattr("socket.create_connection", broken)
+    monkeypatch.setattr("socket.gethostbyaddr", broken)
+    assert NetworkDiscovery().scan_device("router..local").state == "down"
+    assert NetworkDiscovery()._resolve_hostname("10.0.0.1") == ""
+
+
+@pytest.mark.parametrize("ports", [",", "0", "abc", "80,99999", "22 80"])
+def test_bad_custom_ports_are_not_saved(dashboard, ports):
+    client, _ = dashboard
+    response = client.post("/api/settings", json={"custom_ports": ports})
+    assert response.status_code == 400
+    assert "port" in response.get_json()["error"].lower()
+    assert client.get("/api/settings").get_json()["custom_ports"] == ""
+
+
+@pytest.mark.parametrize("saved, used", [
+    (",", None), ("0", None), ("22, 80,", [22, 80]), ("", None)])
+def test_custom_ports_saved_earlier_never_mean_no_ports(
+        monkeypatch, dashboard, network, tmp_path, saved, used):
+    client, _ = dashboard
+    (tmp_path / "config.json").write_text(json.dumps({"custom_ports": saved}))
+    seen = []
+    monkeypatch.setattr(PortScanner, "scan_device",
+                        lambda self, ip, ports=None: seen.append(ports) or scan_of(ip))
+    dashboard_scan(client)
+    assert seen == [used] * 3
+
+
+def page_text(client, url: str) -> str:
+    return " ".join(client.get(url).get_data(as_text=True).split())
+
+
+def test_a_dry_run_is_named_even_without_a_login_port(dashboard, network):
+    client, _ = dashboard          # port 8000 only, Dry Run on by default
+    dashboard_scan(client)
+    assert "Dry Run was on" in page_text(client, "/")
+    page = page_text(client, f"/device/{IPS[0]}")
+    assert "found no problems" not in page
+    assert "Not checked" in page and "skipped (dry run)" in page
+
+
+def test_a_cve_check_turned_off_is_named(monkeypatch, dashboard, network):
+    client, _ = dashboard
+    client.post("/api/settings", json={"dry_run": False, "enable_cve_lookup": False})
+    dashboard_scan(client)
+    assert "turned off in Settings" in page_text(client, "/")
+    page = page_text(client, f"/device/{IPS[0]}")
+    assert "found no problems" not in page and "turned off in Settings" in page
+
+
+def test_unidentified_and_untested_services_are_named(monkeypatch, dashboard, network):
+    client, _ = dashboard
+    install_sleep = time.sleep
+    install(monkeypatch)
+    monkeypatch.setattr("time.sleep", lambda s: install_sleep(min(s, 0.02)))
+    monkeypatch.setattr(PortScanner, "scan_device",
+                        lambda self, ip, ports=None: scan_of(ip, 22, 8443))
+    client.post("/api/settings", json={"dry_run": False})
+    dashboard_scan(client)
+    page = page_text(client, f"/device/{IPS[0]}")
+    assert "found no problems" not in page
+    assert "2 open port(s) not identified, so NOT checked" in page
+    assert "HTTP port 8443: NOT tested" in page
+    assert "Some checks did not run on 3 devices" in page_text(client, "/")
+
+
+@pytest.mark.parametrize("path", ["/api/devices", f"/device/{BAD}", "/api/risk-summary"])
+def test_old_low_ratings_are_not_trusted(dashboard, path):
+    client, db_path = dashboard
+    schema = DatabaseManager.SQLITE_SCHEMA.replace("'not_assessed'", "'low'")
+    for column in ("not_assessed_reason", "password_check", "cve_check"):
+        schema = "\n".join(line for line in schema.splitlines() if column not in line)
+    old = sqlite3.connect(db_path)
+    old.executescript(schema)
+    old.execute("INSERT INTO scans (network_range, scan_type) VALUES ('x', 'discovery')")
+    old.execute("INSERT INTO devices (scan_id, ip_address) VALUES (1, ?)", (BAD,))
+    old.execute("INSERT INTO devices (scan_id, ip_address, risk_score, risk_level) "
+                "VALUES (1, '10.0.0.9', 76, 'critical')")
+    old.commit()
+    old.close()
+    assert client.get(path).status_code == 200          # migrates, on any page
+    levels = {d["ip_address"]: d["risk_level"]
+              for d in client.get("/api/devices").get_json()["devices"]}
+    assert levels == {BAD: "not_assessed", "10.0.0.9": "critical"}
+    assert "older version" in page_text(client, f"/device/{BAD}")
+
+
+def test_a_full_cli_scan_is_not_called_discovery(
+        monkeypatch, capsys, tmp_path, network, dashboard):
+    client, db_path = dashboard
+    run_cli(monkeypatch, capsys, tmp_path, "-p", "--vuln-check", "--no-cve-lookup",
+            "--save-db", "--db-path", str(db_path))
+    page = page_text(client, "/")
+    assert "not been checked for problems" not in page
+    assert "skipped (--no-cve-lookup)" in page_text(client, f"/device/{IPS[0]}")

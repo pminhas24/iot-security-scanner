@@ -92,10 +92,14 @@ class PortScanResult:
     open_ports: list[PortInfo] = field(default_factory=list)
     dangerous_ports: list[PortInfo] = field(default_factory=list)
     scan_timestamp: str = ""
+    # False if no port was open or refused a connection: then the scan says
+    # nothing about the device, not that all its ports are closed.
+    answered: bool = True
 
     def to_dict(self) -> dict:
         return {
             "ip_address": self.ip_address,
+            "answered": self.answered,
             "open_ports": [p.to_dict() for p in self.open_ports],
             "dangerous_ports": [p.to_dict() for p in self.dangerous_ports],
             "scan_timestamp": self.scan_timestamp,
@@ -243,6 +247,8 @@ class DeviceScanResult:
     vulnerability_report: Optional[VulnerabilityReport] = None
     # Steps that raised an error on this device, in words.
     errors: list[str] = field(default_factory=list)
+    # One line saying what the CVE check did; see cve_status.
+    cve_check: str = ""
 
     def attempt(self, step: str, action: Callable[[], T]) -> Optional[T]:
         """

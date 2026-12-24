@@ -66,6 +66,7 @@ class DatabaseManager:
         risk_level      TEXT DEFAULT 'not_assessed',
         not_assessed_reason TEXT DEFAULT '',
         password_check  TEXT DEFAULT '',
+        cve_check       TEXT DEFAULT '',
         first_seen      TEXT DEFAULT (datetime('now')),
         last_seen       TEXT DEFAULT (datetime('now')),
         UNIQUE(scan_id, ip_address)
@@ -193,15 +194,7 @@ class DatabaseManager:
             cursor = self._conn.cursor()
             if self.db_type == "sqlite":
                 cursor.executescript(self.SQLITE_SCHEMA)
-                # Databases made before v0.1.1 lack these two columns.
-                have = {row[1] for row in
-                        cursor.execute("PRAGMA table_info(devices)")}
-                if "not_assessed_reason" not in have:
-                    cursor.execute("ALTER TABLE devices ADD COLUMN "
-                                   "not_assessed_reason TEXT DEFAULT ''")
-                if "password_check" not in have:
-                    cursor.execute("ALTER TABLE devices ADD COLUMN "
-                                   "password_check TEXT DEFAULT ''")
+                self._upgrade_sqlite(cursor)
             else:
                 # PostgreSQL: read from schema.sql
                 schema_path = os.path.join(
@@ -215,6 +208,41 @@ class DatabaseManager:
             if self.db_type == "postgresql" and self._conn:
                 self._conn.rollback()
             raise DatabaseError(f"Failed to initialize schema: {e}")
+
+    def _upgrade_sqlite(self, cursor: sqlite3.Cursor) -> None:
+        """
+        Bring a database made before v0.1.1 up to date.
+
+        Its "low" with a score of 0 can mean "checked and clean" or "never
+        checked": the two were not told apart, so neither is trusted.
+        """
+        have = {row[1] for row in cursor.execute("PRAGMA table_info(devices)")}
+        if "cve_check" in have:
+            return
+        try:
+            # One transaction: another worker may be opening it as well.
+            cursor.execute("BEGIN IMMEDIATE")
+            have = {row[1] for row in
+                    cursor.execute("PRAGMA table_info(devices)")}
+            if "not_assessed_reason" not in have:
+                cursor.execute("ALTER TABLE devices ADD COLUMN "
+                               "not_assessed_reason TEXT DEFAULT ''")
+                cursor.execute(
+                    """UPDATE devices SET risk_level = 'not_assessed',
+                       not_assessed_reason = ?
+                       WHERE risk_level = 'low' AND risk_score = 0""",
+                    ("this result was saved by an older version, which did "
+                     "not record whether the checks ran",))
+            if "password_check" not in have:
+                cursor.execute("ALTER TABLE devices ADD COLUMN "
+                               "password_check TEXT DEFAULT ''")
+            if "cve_check" not in have:
+                cursor.execute("ALTER TABLE devices ADD COLUMN "
+                               "cve_check TEXT DEFAULT ''")
+            self._conn.commit()
+        except sqlite3.Error:
+            self._conn.rollback()
+            raise
 
     def save_scan(
         self,
@@ -565,6 +593,7 @@ class DatabaseManager:
             result.risk_level,
             result.not_assessed_reason,
             vr.password_check if vr else "",
+            result.cve_check,
         )
 
         if self.db_type == "sqlite":
@@ -572,8 +601,9 @@ class DatabaseManager:
                 """INSERT INTO devices (scan_id, ip_address, hostname,
                    mac_address, vendor, state, os_guess, device_type,
                    manufacturer, model, firmware_version, risk_score,
-                   risk_level, not_assessed_reason, password_check)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   risk_level, not_assessed_reason, password_check,
+                   cve_check)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 params,
             )
             return cursor.lastrowid
@@ -582,9 +612,10 @@ class DatabaseManager:
                 """INSERT INTO devices (scan_id, ip_address, hostname,
                    mac_address, vendor, state, os_guess, device_type,
                    manufacturer, model, firmware_version, risk_score,
-                   risk_level, not_assessed_reason, password_check)
+                   risk_level, not_assessed_reason, password_check,
+                   cve_check)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                           %s, %s)
+                           %s, %s, %s)
                    RETURNING device_id""",
                 params,
             )

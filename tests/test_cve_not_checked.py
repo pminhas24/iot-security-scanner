@@ -17,6 +17,7 @@ import pytest
 import cli
 from scanner import cve_lookup
 from scanner.cve_cache import CveCache, InMemoryCveStore
+from scanner.cve_status import cve_check_line, cve_counts
 from scanner.models import (
     DeviceScanResult, PortScanResult, VulnerabilityReport,
 )
@@ -115,7 +116,7 @@ def _kinds(report: VulnerabilityReport) -> list[str]:
 
 
 def _cve_line(scan: PortScanResult, report: VulnerabilityReport) -> str:
-    return cli._cve_check_line(DeviceScanResult(
+    return cve_check_line(DeviceScanResult(
         device=DiscoveredDevice(ip_address=IP), port_scan=scan,
         vulnerability_report=report), "on")
 
@@ -175,7 +176,7 @@ def test_the_scan_summary_counts_a_named_but_unversioned_service(nvd):
     scan = _scan(b"SSH-2.0-dropbear\r\n")
     result = DeviceScanResult(device=DiscoveredDevice(ip_address=IP),
                               port_scan=scan, vulnerability_report=_check(scan))
-    identified, _matches, unavailable, _possible = cli._cve_counts(result)
+    identified, _matches, unavailable, _possible = cve_counts(result)
     assert (identified, unavailable) == (1, 1)
 
 

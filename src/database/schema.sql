@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS devices (
     risk_level      VARCHAR(20) DEFAULT 'not_assessed',
     not_assessed_reason TEXT DEFAULT '',
     password_check  TEXT DEFAULT '',
+    cve_check       TEXT DEFAULT '',
     first_seen      TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     last_seen       TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     UNIQUE(scan_id, ip_address)

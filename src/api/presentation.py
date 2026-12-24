@@ -283,9 +283,24 @@ def fixes(device: dict) -> list[Fix]:
 
 
 def not_checked(device: dict) -> list[dict]:
-    """Checks that did not run on this device."""
-    return [_describe(v) for v in device.get("vulnerabilities") or []
-            if _kind(v) in NOT_CHECKED]
+    """Checks that did not run on this device, or only partly."""
+    vulns = device.get("vulnerabilities") or []
+    gaps = [_describe(v) for v in vulns if _kind(v) in NOT_CHECKED]
+    # The two status lines cover what has no finding of its own.
+    password = device.get("password_check") or ""
+    listed = any(_kind(v) == "default_credentials_check" for v in vulns)
+    if not listed and any(
+            sign in password for sign in ("skipped", "NOT tested", "stopped")):
+        gaps.append(_status_line(password))
+    cve = device.get("cve_check") or ""
+    if any(sign in cve for sign in ("skipped", "not run", "NOT checked")):
+        gaps.append(_status_line(cve))
+    return gaps
+
+
+def _status_line(line: str) -> dict:
+    label, _, details = line.partition(": ")
+    return {"label": label, "severity": "info", "details": details, "port": None}
 
 
 def port_risk(device: dict, port: dict) -> tuple[str, str]:
@@ -360,12 +375,25 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
             f"{'is' if medium == 1 else 'are'} rated medium: worth fixing "
             f"when you have time."
         )
-    if any(_kind(v) == "default_credentials_check"
-           for d in devices for v in d.get("vulnerabilities") or []):
+
+    def says(field: str, text: str) -> bool:
+        return any(text in (d.get(field) or "") for d in devices)
+
+    partial = sum(1 for d in devices if not_checked(d))
+    if says("password_check", "dry run") or any(
+            _kind(v) == "default_credentials_check"
+            for d in devices for v in d.get("vulnerabilities") or []):
         notes.append("Dry Run was on, so passwords were not tested and known "
                      "CVEs were not looked up.")
-    elif scan_type == "quick":
+    elif says("cve_check", "turned off in Settings"):
+        notes.append("The known-CVE check is turned off in Settings.")
+        if scan_type == "quick":
+            notes.append("This was a quick scan, so passwords were not tested.")
+    elif scan_type == "quick" and not says("password_check", "port "):
         notes.append("This was a quick scan, so passwords were not tested.")
+    elif partial:
+        notes.append(f"Some checks did not run on {_plural(partial, 'device')}. "
+                     f"Open a device to see which.")
 
     return {
         "state": "results",

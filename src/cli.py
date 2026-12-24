@@ -25,6 +25,7 @@ from scanner.network_discovery import (
     NetworkScanError,
     setup_logging,
 )
+from scanner.cve_status import cve_check_line, cve_counts
 from scanner.port_scanner import PortScanner, parse_ports
 from scanner.models import NOT_ASSESSED, DeviceScanResult
 
@@ -324,6 +325,9 @@ def main() -> None:
                     r.errors.append(f"vulnerability check: {e}")
 
         scan_duration = time.time() - scan_start
+        if args.vuln_check:
+            for r in results:
+                r.cve_check = cve_check_line(r, _cve_status(args))
 
         # --- Output --- (before the database, which may fail; see #40)
         _print_results(results, cve_status=_cve_status(args))
@@ -345,9 +349,10 @@ def main() -> None:
                 with DatabaseManager(**db_config) as db:
                     db.initialize_schema()
                     network_range = args.range or nd.get_network_range()
-                    scan_type = "quick" if args.quick else (
-                        "targeted" if args.target else "discovery"
-                    )
+                    scan_type = (
+                        "targeted" if args.target
+                        else "full" if args.vuln_check
+                        else "quick" if args.quick else "discovery")
                     scan_id = db.save_scan(
                         network_range=network_range,
                         scan_type=scan_type,
@@ -390,7 +395,7 @@ def main() -> None:
             if unknown:
                 print(f"  NOT ASSESSED: {unknown} device(s) - this scan cannot "
                       f"say whether they are safe")
-            unchecked = sum(1 for r in results if _cve_counts(r)[2])
+            unchecked = sum(1 for r in results if cve_counts(r)[2])
             if unchecked:
                 print(f"  CVE lookup unavailable: {unchecked} device(s) "
                       f"- NOT checked against known CVEs, scan again later")
@@ -502,67 +507,6 @@ def _open_cve_cache(
     return CveCache(InMemoryCveStore()), None
 
 
-def _cve_counts(result: DeviceScanResult) -> tuple[int, int, int, int]:
-    """
-    Count, for one device: (services that named themselves, CVE findings
-    of either confidence, services that could not be checked, how many
-    of the CVE findings are lower confidence).
-    """
-    identified = 0
-    if result.port_scan:
-        identified = sum(
-            1 for p in result.port_scan.open_ports
-            if p.cpe or p.product
-        )
-    matches = unavailable = possible = 0
-    if result.vulnerability_report:
-        for v in result.vulnerability_report.vulnerabilities:
-            if v.vuln_type == "cve_match":
-                matches += 1
-            elif v.vuln_type == "cve_possible":
-                matches += 1
-                possible += 1
-            elif v.vuln_type == "cve_lookup_unavailable":
-                unavailable += 1
-    return identified, matches, unavailable, possible
-
-
-def _cve_check_line(result: DeviceScanResult, cve_status: str) -> str:
-    """
-    One line saying what the CVE check did for a device, so that "checked,
-    nothing found" can never be confused with "could not check".
-
-    A match is on the version number only, so the wording is "may be
-    affected", never that the device is vulnerable.
-    """
-    if cve_status != "on":
-        return f"CVE check: {cve_status}"
-    identified, matches, unavailable, possible = _cve_counts(result)
-    listed = f"may be affected by {matches} CVE(s)"
-    if possible:
-        listed += f" ({possible} lower confidence)"
-    if result.port_scan is None or result.vulnerability_report is None:
-        return "CVE check: not run - an earlier step failed"
-    open_ports = len(result.port_scan.open_ports)
-    if not open_ports:
-        return "CVE check: no open ports, nothing to look up"
-    # Ports that did not say what runs on them were not checked either.
-    unknown = open_ports - identified
-    rest = f"{unknown} open port(s) not identified, so NOT checked"
-    if identified == 0:
-        return f"CVE check: {rest}"
-    checked = identified - unavailable
-    if unavailable:
-        line = (f"CVE check: INCOMPLETE - lookup unavailable for "
-                f"{unavailable} of {identified} service(s), "
-                f"{listed} in the rest")
-    elif matches:
-        line = f"CVE check: {checked} service(s) checked, {listed}"
-    else:
-        line = f"CVE check: {checked} service(s) checked, no known CVEs found"
-    return f"{line}; {rest}" if unknown else line
-
-
 def _print_results(
     results: list[DeviceScanResult], cve_status: str = "off"
 ) -> None:
@@ -610,7 +554,7 @@ def _print_results(
                 print(f"  Check failed: {error}")
         if cve_status != "off":
             print(f"  {r.password_check}")
-            print(f"  {_cve_check_line(r, cve_status)}")
+            print(f"  {cve_check_line(r, cve_status)}")
         if vr:
             if vr.vulnerabilities:
                 print(f"  Findings ({len(vr.vulnerabilities)}):")
@@ -634,7 +578,7 @@ def _save_json(
     for r in results:
         entry = r.to_dict()
         if cve_status != "off":
-            entry["cve_check"] = _cve_check_line(r, cve_status)
+            entry["cve_check"] = cve_check_line(r, cve_status)
             entry["password_check"] = r.password_check
         data.append(entry)
     with open(output_path, "w") as f:

@@ -398,7 +398,7 @@ class NetworkDiscovery:
         """Best-effort reverse DNS lookup; empty string on failure."""
         try:
             return socket.gethostbyaddr(ip_address)[0]
-        except (socket.herror, socket.gaierror, OSError):
+        except (OSError, UnicodeError):
             return ""
 
     def _build_device(
