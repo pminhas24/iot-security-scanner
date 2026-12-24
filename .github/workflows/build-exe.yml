@@ -132,10 +132,17 @@ jobs:
       - name: Show the SHA-256
         run: Get-Content dist\iot-scanner.exe.sha256
 
+      - name: Read the version from pyproject.toml
+        id: version
+        run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])"
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "no version in pyproject.toml: '$version'" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
       - name: Upload the exe and its SHA-256
         uses: actions/upload-artifact@v4
         with:
-          name: iot-scanner-v0.1.0-windows-exe
+          name: iot-scanner-v${{ steps.version.outputs.version }}-windows-exe
           path: |
             dist/iot-scanner.exe
             dist/iot-scanner.exe.sha256

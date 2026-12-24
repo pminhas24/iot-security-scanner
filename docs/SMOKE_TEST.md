@@ -250,9 +250,10 @@ These **are failures**:
 - The window closing or hanging with no output for more than 30 minutes.
 
 - [ ] **4.4** Run one **real** SSH password check. This step is required: it is
-  the only step that proves the exe's bundled SSH library (paramiko) works on a
-  clean machine. Every other run in this checklist is a dry run, and a dry run
-  never loads it.
+  the only step that proves the exe's SSH check works against a real device.
+  Every other scan in this checklist is a dry run, which never logs in. The
+  scripts also run `iot-scanner.exe --self-test`, which proves that the SSH
+  library loads, but it opens no connection and does not replace this step.
 
   Pick one device **you own** that has SSH switched on — in the output of step
   4.2 it shows `22/tcp` under `Open Ports` (often a NAS, a Raspberry Pi, or a
@@ -412,7 +413,7 @@ These **are failures**:
   antivirus window helps.
 
   ```text
-  Smoke test for v0.1.0
+  Smoke test for v0.1.1
   Date:
   Build hash (SHA-256):
   Clean machine: Windows Sandbox / second PC (Windows version: )

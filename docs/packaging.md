@@ -41,7 +41,7 @@ dist/iot-scanner.exe -t 127.0.0.1 -p --vuln-check --dry-run -o result.json
 Check for: exit code 0, `result.json` contains a `vulnerability_report` key
 (proves the vulnerability checker runs in the frozen exe, not just that the
 exe launched — but not that the paramiko/cryptography/bcrypt bundle works:
-since #19 a dry run never imports paramiko, see #22), and no `nmap`/`Npcap` reference anywhere in the output.
+a dry run never imports paramiko, `--self-test` does), and no `nmap`/`Npcap` reference anywhere in the output.
 
 `build/iot-scanner/warn-iot-scanner.txt` (written by every build) is worth
 checking after changing the spec — it lists every module PyInstaller's

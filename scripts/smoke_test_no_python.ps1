@@ -61,6 +61,17 @@ foreach ($name in $pythonBinNames) {
 }
 Write-Host "  OK -- no python/py launcher resolvable on PATH."
 
+# A dry run never loads the SSH library (#22), so prove here that the exe
+# can. This opens no connection and attempts no login.
+Write-Host "`nRunning: $ExePath --self-test"
+$selfTest = & $ExePath --self-test
+$selfTestExit = $LASTEXITCODE
+$selfTest | Write-Host
+if ($selfTestExit -ne 0 -or -not ($selfTest -match 'Self-test passed')) {
+    Write-Error "--self-test exited $selfTestExit -- a bundled library does not load -- FAIL"
+    exit 1
+}
+
 $outJson = Join-Path $PSScriptRoot '..\dist\smoke-test-no-python.json'
 if (Test-Path $outJson) { Remove-Item $outJson }
 

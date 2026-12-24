@@ -20,12 +20,11 @@ with `-p --vuln-check --dry-run` and checks: exit code 0, JSON written, and
 a populated `vulnerability_report` key in it (proves the vulnerability
 checker runs in the frozen exe, not just that the binary starts).
 
-Since #19 this no longer proves the paramiko/cryptography/bcrypt bundle
-works: paramiko is imported only when a live SSH credential test runs, and
-a dry run returns before that. The manual step 4.4 in `SMOKE_TEST.md` covers
-it for now; automating it is tracked in #22. The GitHub Actions build (section
-4) checks that paramiko, cryptography, bcrypt and PyNaCl are inside the exe,
-but it does not import them at runtime, so #22 stays open.
+A dry run never imports paramiko (#19), so both scripts first run
+`iot-scanner.exe --self-test` (#22). It loads and uses paramiko, cryptography,
+bcrypt and PyNaCl, opens no connection, and exits 1 if one of them fails. The
+manual step 4.4 in `SMOKE_TEST.md` is still required: only that one logs in to
+a real device.
 
 This is fast (seconds) and catches anything that shells out to `python`/`py`
 or otherwise reaches outside the frozen bundle. It does **not** prove the
@@ -108,7 +107,8 @@ the frozen build:
    and the device must be rated high or critical.
 
 If every check passes, `iot-scanner.exe` and `iot-scanner.exe.sha256` are
-uploaded as the run's `iot-scanner-v0.1.0-windows-exe` artifact (kept 90
+uploaded as the run's `iot-scanner-v<version>-windows-exe` artifact (version
+from `pyproject.toml`; kept 90
 days; downloading it needs a GitHub sign-in).
 
 This does **not** replace section 2 or `SMOKE_TEST.md`: the runner has

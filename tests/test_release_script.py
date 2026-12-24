@@ -1,5 +1,5 @@
 """
-Static checks on scripts/release.ps1 and the v0.1.0 release metadata (#12).
+Static checks on scripts/release.ps1 and the release metadata (#12).
 
 The release script drives PyInstaller for minutes and is run by hand, so
 it is not executed here. What is worth pinning: it builds from the spec,
@@ -10,6 +10,8 @@ the GitHub Release stay manual, human-run steps.
 
 import os
 import re
+
+import pytest
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
@@ -73,14 +75,39 @@ def test_release_script_never_publishes() -> None:
         )
 
 
-def test_version_is_0_1_0() -> None:
-    assert re.search(
-        r'^version\s*=\s*"0\.1\.0"\s*$', _read('pyproject.toml'), re.MULTILINE
-    )
+def _version() -> str:
+    return re.search(
+        r'^version\s*=\s*"([^"]+)"\s*$', _read('pyproject.toml'), re.MULTILINE
+    ).group(1)
 
 
-def test_release_notes_cover_required_topics() -> None:
-    text = _read('docs', 'RELEASE_NOTES_v0.1.0.md')
+def test_version_is_0_1_1() -> None:
+    assert _version() == '0.1.1'
+
+
+def test_artifact_name_takes_its_version_from_the_project() -> None:
+    workflow = _read('.github', 'workflows', 'build-exe.yml')
+    assert not re.search(r'v\d+\.\d+\.\d+-windows', workflow)
+    assert 'pyproject.toml' in workflow
+    assert 'name: iot-scanner-v${{ steps.version.outputs.version }}-windows-exe' \
+        in workflow
+
+
+def test_release_notes_exist_for_the_version_without_a_made_up_hash() -> None:
+    text = _read('docs', f'RELEASE_NOTES_v{_version()}.md')
+    assert text.startswith(f'# IoT Security Scanner v{_version()}')
+    assert 'SHA-256-PLACEHOLDER' in text
+    assert not re.search(r'\b[0-9a-f]{64}\b', text)
+    # Only HTTP Basic auth is tested, not login forms.
+    assert 'web logins' not in text.lower()
+    assert 'HTTP Basic' in text
+    for changed in ('OpenSSH for Windows', 'Not assessed', 'pi/raspberry', 'MAC'):
+        assert changed in text
+
+
+@pytest.mark.parametrize('version', ['0.1.0', '0.1.1'])
+def test_release_notes_cover_required_topics(version) -> None:
+    text = _read('docs', f'RELEASE_NOTES_v{version}.md')
     for required in (
         'SHA-256',
         'Get-FileHash',

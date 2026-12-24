@@ -128,6 +128,15 @@ Examples:
         ),
     )
 
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help=(
+            "Check that every library a scan needs is present and works, then "
+            "exit. Opens no connection and attempts no login"
+        ),
+    )
+
     # === Phase 5: Database (placeholder) ===
     phase5 = parser.add_argument_group("Database Storage (Phase 5)")
     phase5.add_argument(
@@ -191,6 +200,10 @@ def main() -> None:
     # A device can send any text; showing it must not stop the program.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
+
+    if args.self_test:
+        import self_test
+        sys.exit(0 if self_test.run() else 1)
 
     # Setup logging
     log_level = logging.DEBUG if args.verbose else logging.INFO

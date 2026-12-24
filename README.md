@@ -400,6 +400,7 @@ tailwindcss -i src/frontend/styles/app.css -o src/frontend/static/app.css --mini
 | `-v, --verbose` | Enable debug output |
 | `-o, --output FILE` | Write results to JSON file |
 | `--log-file FILE` | Write logs to file |
+| `--self-test` | Check that every library a scan needs is present and works, then exit. Opens no connection |
 | `--dry-run` | List the credential tests that would run without attempting any logins; also skips the CVE lookup |
 | `--no-cve-lookup` | With `--vuln-check`, skip the NVD CVE lookup |
 
