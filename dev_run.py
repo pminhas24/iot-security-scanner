@@ -95,136 +95,198 @@ CREATE INDEX IF NOT EXISTS idx_vulnerabilities_device ON vulnerabilities(device_
 # Demo data
 # ---------------------------------------------------------------------------
 
+# What a full scan with Dry Run off would report for six made-up devices. The
+# ports, wording, ratings and scores follow the scanner's own rules (checked by
+# tests/test_demo_data.py), and the CVEs are real NVD entries for nginx 1.18.0.
+# No MAC addresses or vendors: the scanner's TCP sweep cannot learn them.
 DEMO_DEVICES = [
-    {
-        "ip": "192.168.1.1",
-        "hostname": "router.home",
-        "mac": "A4:2B:8C:12:34:56",
-        "vendor": "TP-Link",
-        "device_type": "router",
-        "manufacturer": "TP-Link",
-        "model": "Archer AX50",
-        "firmware": "1.0.12",
-        "risk_score": 88,
-        "risk_level": "critical",
-        "ports": [
-            (80,  "tcp", "http",    "TP-Link HTTP",  "1.0",  0, "",                       "info"),
-            (443, "tcp", "https",   "TP-Link HTTPS", "1.0",  0, "",                       "info"),
-            (22,  "tcp", "ssh",     "OpenSSH",       "7.2",  0, "",                       "info"),
-            (23,  "tcp", "telnet",  "BusyBox",       "1.29", 1, "Unencrypted admin shell", "critical"),
-        ],
-        "vulns": [
-            ("default_credentials", "critical",
-             "Default admin:admin credentials accepted on the web interface (port 80).",
-             "Change the default password immediately in the router admin panel.", 80),
-            ("telnet_exposed", "high",
-             "Telnet service active on port 23 — all traffic transmitted in plain text.",
-             "Disable Telnet in router settings and use SSH instead.", 23),
-        ],
-    },
     {
         "ip": "192.168.1.42",
         "hostname": "ipcam-front-door",
-        "mac": "B8:27:EB:AA:BB:CC",
-        "vendor": "Hikvision",
         "device_type": "camera",
-        "manufacturer": "Hikvision",
-        "model": "DS-2CD2143G2-I",
-        "firmware": "5.6.3",
-        "risk_score": 72,
-        "risk_level": "high",
+        "risk_score": 76,
+        "risk_level": "critical",
         "ports": [
-            (80,   "tcp", "http",   "Hikvision DVR", "",    1, "Unencrypted camera stream", "high"),
-            (554,  "tcp", "rtsp",   "RTSP",          "",    1, "RTSP stream unauthenticated", "high"),
-            (8000, "tcp", "sdk",    "Hikvision SDK", "",    0, "",                            "info"),
+            (23, "tcp", "telnet", "", "", 1,
+             "Telnet - unencrypted remote shell, credentials sent in plaintext", "critical"),
+            (80, "tcp", "http", "", "", 1,
+             "HTTP - unencrypted web interface, credentials may be exposed", "medium"),
+            (554, "tcp", "rtsp", "", "", 1,
+             "RTSP - camera streaming protocol, often unauthenticated", "high"),
         ],
         "vulns": [
-            ("unencrypted_stream", "high",
-             "Camera video stream accessible over HTTP without authentication (port 80).",
-             "Enable HTTPS and require login to access the camera feed.", 80),
-            ("rtsp_no_auth", "medium",
-             "RTSP stream on port 554 accepts connections without credentials.",
-             "Set an RTSP username and password in the camera settings.", 554),
+            ("insecure_protocol", "high",
+             "Telnet service is running on port 23. Telnet transmits all data including "
+             "credentials in plaintext.",
+             "Disable Telnet and use SSH instead for remote administration.", 23),
+            ("default_credentials", "critical",
+             "HTTP admin interface accessible with default credentials admin/admin at "
+             "http://192.168.1.42:80/",
+             "Change the HTTP admin password for user 'admin'. Consider enabling HTTPS "
+             "and restricting admin access.", 80),
+            ("dangerous_port", "critical",
+             "Telnet - unencrypted remote shell, credentials sent in plaintext "
+             "(unexpected for camera devices)",
+             "Consider disabling port 23 (telnet) if not needed. Use encrypted "
+             "alternatives where possible.", 23),
+            ("dangerous_port", "low",
+             "HTTP - unencrypted web interface, credentials may be exposed (common for "
+             "camera devices, downgraded from medium)",
+             "Consider disabling port 80 (http) if not needed. Use encrypted alternatives"
+             " where possible.", 80),
+            ("dangerous_port", "medium",
+             "RTSP - camera streaming protocol, often unauthenticated (common for camera "
+             "devices, downgraded from high)",
+             "Consider disabling port 554 (rtsp) if not needed. Use encrypted "
+             "alternatives where possible.", 554),
         ],
     },
     {
-        "ip": "192.168.1.55",
-        "hostname": "samsung-tv",
-        "mac": "C0:4A:00:11:22:33",
-        "vendor": "Samsung",
-        "device_type": "media_player",
-        "manufacturer": "Samsung",
-        "model": "QN85Q80C",
-        "firmware": "1440.3",
-        "risk_score": 45,
+        "ip": "192.168.1.1",
+        "hostname": "router.home",
+        "device_type": "router",
+        "risk_score": 33,
         "risk_level": "medium",
         "ports": [
-            (1900, "tcp", "upnp",  "UPnP/DLNA",    "",    1, "UPnP device discovery exposed", "medium"),
-            (7676, "tcp", "dlna",  "DLNA Media",   "",    0, "",                               "info"),
-            (8080, "tcp", "http",  "Tizen HTTP",   "",    0, "",                               "info"),
+            (22, "tcp", "ssh", "dropbear", "2019.78", 0,
+             "", "info"),
+            (80, "tcp", "http", "nginx", "1.18.0", 1,
+             "HTTP - unencrypted web interface, credentials may be exposed", "medium"),
+            (443, "tcp", "https", "", "", 0,
+             "", "info"),
         ],
         "vulns": [
-            ("upnp_exposed", "medium",
-             "UPnP/DLNA service reachable from the local network — can expose device info.",
-             "Disable UPnP in the TV network settings if DLNA casting is not needed.", 1900),
-            ("outdated_firmware", "low",
-             "Firmware version 1440.3 is more than 18 months old.",
-             "Check for firmware updates in the TV system settings.", None),
+            ("dangerous_port", "low",
+             "HTTP - unencrypted web interface, credentials may be exposed (common for "
+             "router devices, downgraded from medium)",
+             "Consider disabling port 80 (http) if not needed. Use encrypted alternatives"
+             " where possible.", 80),
+            ("cve_match", "high",
+             "CVE-2021-23017: may be affected (based on version): A security issue in "
+             "nginx resolver was identified, which might allow an attacker who is able to"
+             " forge UDP packets from the DNS server to cause 1-byte memory overwrite, "
+             "resulting in worker process crash or potential other impact.",
+             "Check whether this device's software has been updated past the versions "
+             "listed for CVE-2021-23017, and update it if not.", 80),
+            ("cve_match", "high",
+             "CVE-2023-44487: may be affected (based on version): The HTTP/2 protocol "
+             "allows a denial of service (server resource consumption) because request "
+             "cancellation can reset many streams quickly, as exploited in the wild in "
+             "August through October 2023.",
+             "Check whether this device's software has been updated past the versions "
+             "listed for CVE-2023-44487, and update it if not.", 80),
+            ("cve_match", "high",
+             "CVE-2021-3618: may be affected (based on version): ALPACA is an application"
+             " layer protocol content confusion attack, exploiting TLS servers "
+             "implementing different protocols but using compatible certificates, such as"
+             " multi-domain or wildcard certificates. A MiTM attacker having access to "
+             "victim's traffic at the TCP/IP layer can redirect traffic from one "
+             "subdomain to another, resulting in a valid TLS session. This breaks the "
+             "authentication of TLS and cross-protocol attacks may be possible where the "
+             "behavior of one protocol service may compromise the other at the "
+             "application layer.",
+             "Check whether this device's software has been updated past the versions "
+             "listed for CVE-2021-3618, and update it if not.", 80),
+            ("cve_match", "high",
+             "CVE-2022-41742: may be affected (based on version): NGINX Open Source "
+             "before versions 1.23.2 and 1.22.1, NGINX Open Source Subscription before "
+             "versions R2 P1 and R1 P1, and NGINX Plus before versions R27 P1 and R26 P1 "
+             "have a vulnerability in the module ngx_http_mp4_module that might allow a "
+             "local attacker to cause a worker process crash, or might result in worker "
+             "process memory disclosure by using a specially crafted audio or video file."
+             " The issue affects only NGINX products that are built with the module "
+             "ngx_http_mp4_module, when the mp4 directive is used in the configuration "
+             "file. Further, the attack is possible only if an attacker can trigger "
+             "processing of a specially crafted audio or video file with the module "
+             "ngx_http_mp4_module.",
+             "Check whether this device's software has been updated past the versions "
+             "listed for CVE-2022-41742, and update it if not.", 80),
+            ("cve_match", "high",
+             "CVE-2022-41741: may be affected (based on version): NGINX Open Source "
+             "before versions 1.23.2 and 1.22.1, NGINX Open Source Subscription before "
+             "versions R2 P1 and R1 P1, and NGINX Plus before versions R27 P1 and R26 P1 "
+             "have a vulnerability in the module ngx_http_mp4_module that might allow a "
+             "local attacker to corrupt NGINX worker memory, resulting in its termination"
+             " or potential other impact using a specially crafted audio or video file. "
+             "The issue affects only NGINX products that are built with the "
+             "ngx_http_mp4_module, when the mp4 directive is used in the configuration "
+             "file. Further, the attack is possible only if an attacker can trigger "
+             "processing of a specially crafted audio or video file with the module "
+             "ngx_http_mp4_module.",
+             "Check whether this device's software has been updated past the versions "
+             "listed for CVE-2022-41741, and update it if not.", 80),
+            ("cve_truncated", "info",
+             "+1 more: 5 of 6 CVEs shown for port 80 (version matches first, then highest"
+             " CVSS score).",
+             "", 80),
         ],
     },
     {
         "ip": "192.168.1.78",
         "hostname": "hp-laserjet",
-        "mac": "D4:6A:91:AA:BB:EE",
-        "vendor": "Hewlett-Packard",
         "device_type": "printer",
-        "manufacturer": "HP",
-        "model": "LaserJet Pro M404dn",
-        "firmware": "002.1748A",
-        "risk_score": 38,
-        "risk_level": "medium",
+        "risk_score": 26,
+        "risk_level": "low",
         "ports": [
-            (9100, "tcp", "raw",   "JetDirect",    "",    1, "Raw print port exposed", "medium"),
-            (80,   "tcp", "http",  "HP EWS",       "",    0, "",                       "info"),
-            (443,  "tcp", "https", "HP EWS HTTPS", "",    0, "",                       "info"),
-            (631,  "tcp", "ipp",   "CUPS IPP",     "2.3", 0, "",                       "info"),
+            (21, "tcp", "ftp", "", "", 1,
+             "FTP - unencrypted file transfer protocol, often allows anonymous access", "high"),
+            (80, "tcp", "http", "lighttpd", "1.4.55", 1,
+             "HTTP - unencrypted web interface, credentials may be exposed", "medium"),
+            (443, "tcp", "https", "", "", 0,
+             "", "info"),
+            (8080, "tcp", "http-alt", "", "", 1,
+             "HTTP-Alt - often an admin or debug interface left exposed", "medium"),
         ],
         "vulns": [
-            ("raw_print_exposed", "medium",
-             "JetDirect port 9100 accepts raw print jobs without authentication.",
-             "Restrict port 9100 in the printer firewall or block it at the router.", 9100),
+            ("dangerous_port", "high",
+             "FTP - unencrypted file transfer protocol, often allows anonymous access "
+             "(unexpected for printer devices)",
+             "Consider disabling port 21 (ftp) if not needed. Use encrypted alternatives "
+             "where possible.", 21),
+            ("dangerous_port", "low",
+             "HTTP - unencrypted web interface, credentials may be exposed (common for "
+             "printer devices, downgraded from medium)",
+             "Consider disabling port 80 (http) if not needed. Use encrypted alternatives"
+             " where possible.", 80),
+            ("dangerous_port", "medium",
+             "HTTP-Alt - often an admin or debug interface left exposed (unexpected for "
+             "printer devices)",
+             "Consider disabling port 8080 (http-alt) if not needed. Use encrypted "
+             "alternatives where possible.", 8080),
+            ("cve_lookup_unavailable", "info",
+             "CVE lookup unavailable for lighttpd 1.4.55 on port 80 (NVD request timed "
+             "out). This service was NOT checked against known CVEs.",
+             "Run the scan again later. If it keeps failing, check that this machine can "
+             "reach services.nvd.nist.gov.", 80),
         ],
+    },
+    {
+        "ip": "192.168.1.55",
+        "hostname": "roku-living-room",
+        "device_type": "media_player",
+        "risk_score": 0,
+        "risk_level": "low",
+        "ports": [],
+        "vulns": [],
     },
     {
         "ip": "192.168.1.101",
         "hostname": "macbook-pro",
-        "mac": "F0:18:98:55:66:77",
-        "vendor": "Apple",
         "device_type": "computer",
-        "manufacturer": "Apple",
-        "model": "MacBook Pro (2023)",
-        "firmware": "",
-        "risk_score": 8,
+        "risk_score": 0,
         "risk_level": "low",
-        "ports": [
-            (5000, "tcp", "http", "AirPlay",  "",    0, "", "info"),
-            (7000, "tcp", "rtsp", "AirPlay",  "",    0, "", "info"),
-        ],
+        "ports": [],
         "vulns": [],
     },
     {
         "ip": "192.168.1.120",
         "hostname": "nest-thermostat",
-        "mac": "18:B4:30:99:AA:BB",
-        "vendor": "Google",
         "device_type": "smart_appliance",
-        "manufacturer": "Google",
-        "model": "Nest Learning Thermostat (4th Gen)",
-        "firmware": "6.9.6",
-        "risk_score": 15,
+        "risk_score": 0,
         "risk_level": "low",
         "ports": [
-            (443, "tcp", "https", "Nest HTTPS", "TLS 1.3", 0, "", "info"),
+            (443, "tcp", "https", "", "", 0,
+             "", "info"),
         ],
         "vulns": [],
     },
@@ -265,12 +327,10 @@ def seed_demo_data(db_path: str, reseed: bool = False) -> None:
     for d in DEMO_DEVICES:
         cursor.execute(
             """INSERT INTO devices
-               (scan_id, ip_address, hostname, mac_address, vendor, state,
-                device_type, manufacturer, model, firmware_version,
+               (scan_id, ip_address, hostname, state, device_type,
                 risk_score, risk_level)
-               VALUES (?, ?, ?, ?, ?, 'up', ?, ?, ?, ?, ?, ?)""",
-            (scan_id, d["ip"], d["hostname"], d["mac"], d["vendor"],
-             d["device_type"], d["manufacturer"], d["model"], d["firmware"],
+               VALUES (?, ?, ?, 'up', ?, ?, ?)""",
+            (scan_id, d["ip"], d["hostname"], d["device_type"],
              d["risk_score"], d["risk_level"]),
         )
         device_id = cursor.lastrowid

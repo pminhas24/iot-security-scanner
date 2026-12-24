@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 from flask import Flask, render_template, jsonify, request, abort, Response, stream_with_context
 from werkzeug.exceptions import HTTPException
 
+from api import presentation
+
 logger = logging.getLogger(__name__)
 
 
@@ -39,6 +41,7 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         template_folder=os.path.join(src_dir, "frontend", "templates"),
         static_folder=os.path.join(src_dir, "frontend", "static"),
     )
+    presentation.register(app)
 
     # Default DB config is env-driven so the Gunicorn app factory
     # (api.app:create_app()) can be configured without code changes.
@@ -90,6 +93,9 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         """Dashboard home page."""
         try:
             db = get_db()
+            # A new database has no tables yet. That means "no scan so far",
+            # not an error to show someone opening the page the first time.
+            db.initialize_schema()
             devices = db.get_all_devices()
             risk_summary = db.get_risk_summary()
             scan_history = db.get_scan_history(limit=5)
@@ -120,10 +126,13 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         try:
             db = get_db()
             device = db.get_device_by_ip(ip_address)
+            risk_summary = db.get_risk_summary()
             db.disconnect()
             if not device:
                 abort(404)
-            return render_template("device_detail.html", device=device)
+            return render_template(
+                "device_detail.html", device=device, risk_summary=risk_summary
+            )
         except HTTPException:
             raise  # Let HTTP exceptions (404, etc.) propagate
         except Exception as e:

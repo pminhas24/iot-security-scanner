@@ -148,7 +148,7 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 
 `cve_possible` findings add at most 15 points and never trigger the "at least High" rule, so a patched Ubuntu machine is not rated High on its version number alone. A CRITICAL match on a distribution build does rate the device at least Medium, because an old, unmaintained Debian or Raspbian device shows the same kind of banner. Check such a device's update status by hand.
 
-A failed lookup also appears as a `cve_lookup_unavailable` finding naming the service, the port and the reason, and the summary at the end of the scan counts the affected devices. It adds nothing to the risk score, so do not read a low score on such a device as a pass. In the dashboard, the device list shows **CVE check incomplete** under the risk badge and the device page lists the finding.
+A failed lookup also appears as a `cve_lookup_unavailable` finding naming the service, the port and the reason, and the summary at the end of the scan counts the affected devices. It adds nothing to the risk score, so do not read a low score on such a device as a pass. In the dashboard, the device list shows **CVE check incomplete** for the device and the device page lists the finding under **Not checked**.
 
 A failed lookup is never cached, so the next scan asks again. After 3 failed lookups in a row the scanner stops asking NVD for the rest of that scan, so an outage does not add a 30-second timeout for every service; services already in the cache are still reported.
 
@@ -357,7 +357,17 @@ python src/cli.py --web --web-host 0.0.0.0
 
 **Dry Run is on by default** in Settings, and stays on if the settings file is missing or unreadable. Password tests and CVE lookups only run when it is off. Settings saved earlier with Dry Run off are kept.
 
-**Quick or Full.** A Quick scan never runs password tests, whatever the Dry Run setting. A Full scan runs them once Dry Run is off.
+**Quick or Full.** A Quick scan never runs password tests, whatever the Dry Run setting. A Full scan runs them once Dry Run is off; the dashboard warns you in Settings and asks before it starts one.
+
+**Works offline.** The pages load their styles, fonts and scripts from this app only, never from another website.
+
+#### Changing the dashboard's styles
+
+Running the app needs no build step: the built stylesheet, `src/frontend/static/app.css`, is committed. To change it, edit `src/frontend/styles/app.css` and rebuild with the [Tailwind CSS standalone CLI](https://github.com/tailwindlabs/tailwindcss/releases/tag/v4.3.5) (v4.3.5, a single program that does not need Node), then commit both files:
+
+```bash
+tailwindcss -i src/frontend/styles/app.css -o src/frontend/static/app.css --minify
+```
 
 ### Global Flags
 
@@ -482,9 +492,11 @@ iot-security-scanner/
 │   │   └── db_manager.py             # Phase 5: SQLite CRUD + query methods
 │   ├── api/
 │   │   ├── app.py                    # Phase 6: Flask routes (HTML + REST API)
+│   │   ├── presentation.py           # Dashboard wording and ordering of findings
 │   │   └── config.py                 # Dashboard settings (JSON file)
 │   └── frontend/
-│       ├── static/app.js             # HTMX + Tailwind frontend
+│       ├── static/                   # app.js, built app.css, bundled fonts and htmx
+│       ├── styles/app.css            # Stylesheet source (Tailwind)
 │       └── templates/                # Jinja2 templates
 ├── tests/                            # pytest test suite
 ├── scripts/                          # Helper scripts for the standalone exe, plus a results SQL query

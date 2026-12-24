@@ -8,7 +8,9 @@ server start and the credential tests are all replaced with fakes.
 
 import json
 import re
+import shutil
 import socket
+import subprocess
 import sys
 import time
 import types
@@ -339,5 +341,128 @@ def test_dry_run_box_is_ticked_before_settings_load(client):
 
 
 def test_dry_run_setting_says_what_it_holds_back(client):
+    """Worded to be true whether the box is ticked or not."""
     page = " ".join(client.get("/").get_data(as_text=True).split())
-    assert "Password tests and CVE lookups only run when Dry Run is off." in page
+    assert ("Recommended. While this is on, no passwords are tried and no CVEs "
+            "are looked up.") in page
+
+
+# ---------------------------------------------------------------------------
+# 5. A scan that will try passwords says so and asks first
+# ---------------------------------------------------------------------------
+
+NODE = shutil.which("node")
+
+# Runs the real app.js against a minimal fake page. Prints what was asked,
+# which requests were sent, and whether the settings warning is hidden.
+APP_JS_HARNESS = """
+const fs = require('fs'), vm = require('vm');
+const { settings, answer } = JSON.parse(process.argv[2]);
+const elements = {}, asked = [], posts = [];
+function element(id) {
+  const classes = new Set(['hidden']);
+  return elements[id] ??= {
+    value: '', checked: false, textContent: '', disabled: false,
+    listeners: {}, setAttribute() {}, focus() {},
+    addEventListener(name, fn) { this.listeners[name] = fn; },
+    classList: {
+      add: c => classes.add(c), remove: c => classes.delete(c),
+      contains: c => classes.has(c),
+      toggle(c, force) {
+        const on = force === undefined ? !classes.has(c) : force;
+        on ? classes.add(c) : classes.delete(c);
+      },
+    },
+  };
+}
+const context = {
+  document: { getElementById: element, querySelectorAll: () => [] },
+  window: {}, console, alert() {},
+  confirm(text) { asked.push(text); return answer; },
+  EventSource: function () { this.addEventListener = () => {}; },
+  fetch: async (url, options) => {
+    if (options) posts.push(url);
+    return { json: async () => url === '/api/settings' ? settings : {} };
+  },
+};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[3], 'utf8'), context);
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+const warningHidden = () =>
+  element('password-warning').classList.contains('hidden');
+(async () => {
+  context.toggleSettings();
+  await settle();
+  const onLoad = warningHidden();
+  element('setting-dryrun').checked = !element('setting-dryrun').checked;
+  element('setting-dryrun').listeners.change();
+  const afterDryRunFlipped = warningHidden();
+  context.startScan();
+  await settle();
+  console.log(JSON.stringify({ asked, posts, onLoad, afterDryRunFlipped }));
+})();
+"""
+
+
+def _run_app_js(tmp_path: Path, depth: str, dry_run: bool, answer: bool) -> dict:
+    harness = tmp_path / "harness.js"
+    harness.write_text(APP_JS_HARNESS, encoding="utf-8")
+    script = ROOT / "src" / "frontend" / "static" / "app.js"
+    state = {"answer": answer, "settings": {
+        "subnet": "10.0.0.0/24", "scan_depth": depth, "dry_run": dry_run,
+    }}
+    done = subprocess.run(
+        [NODE, str(harness), json.dumps(state), str(script)],
+        capture_output=True, text=True, encoding="utf-8", timeout=30,
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+needs_node = pytest.mark.skipif(
+    NODE is None, reason="needs Node to run app.js (tests only, not the app)")
+
+
+@needs_node
+@pytest.mark.parametrize("answer, posts", [
+    (False, []), (True, ["/api/scan/start"]),
+])
+def test_scan_that_tries_passwords_asks_first(tmp_path, answer, posts):
+    result = _run_app_js(tmp_path, "full", False, answer)
+    assert len(result["asked"]) == 1
+    assert "default passwords on every device" in result["asked"][0]
+    assert result["posts"] == posts
+
+
+@needs_node
+@pytest.mark.parametrize("depth, dry_run", [
+    ("full", True), ("quick", True), ("quick", False),
+])
+def test_scan_that_tries_no_passwords_starts_without_asking(
+    tmp_path, depth, dry_run
+):
+    result = _run_app_js(tmp_path, depth, dry_run, False)
+    assert result["asked"] == []
+    assert result["posts"] == ["/api/scan/start"]
+
+
+@needs_node
+@pytest.mark.parametrize("depth, dry_run, on_load, after_flip", [
+    ("full", False, "shown", "hidden"),
+    ("full", True, "hidden", "shown"),
+    ("quick", False, "hidden", "hidden"),
+    ("quick", True, "hidden", "hidden"),
+])
+def test_settings_warning_follows_depth_and_dry_run(
+    tmp_path, depth, dry_run, on_load, after_flip
+):
+    result = _run_app_js(tmp_path, depth, dry_run, False)
+    assert result["onLoad"] is (on_load == "hidden")
+    assert result["afterDryRunFlipped"] is (after_flip == "hidden")
+
+
+def test_password_warning_is_on_the_page_and_hidden_at_first(client):
+    page = " ".join(client.get("/").get_data(as_text=True).split())
+    warning = re.search(r'<p id="password-warning"([^>]*)>(.*?)</p>', page)
+    assert "hidden" in warning.group(1)
+    assert "try default passwords on every device it finds" in warning.group(2)

@@ -1,90 +1,134 @@
 {% extends "base.html" %}
-{% block title %}Dashboard — IoT Scanner{% endblock %}
+{% from "_macros.html" import severity, when %}
+{% block title %}Network report | IoT Scanner{% endblock %}
 
 {% block content %}
+{% set summary = report(devices, scan_history) %}
+{% set scan = summary.scan %}
 
-{% if not devices %}
-  <div class="text-center py-24">
-    <p class="text-gray-400 text-lg mb-2">No scan results yet.</p>
-    <p class="text-gray-600 text-sm">Click <strong class="text-white">Scan My Network</strong> in the header to run your first scan.</p>
+{% if error %}
+  <div role="alert">
+    <h1>Your results could not be loaded.</h1>
+    <p class="lead">The scanner could not read its database. The message was:</p>
+    <p class="mono">{{ error }}</p>
   </div>
+
+{% elif summary.state == 'none' %}
+  <h1>No scan yet.</h1>
+  <p class="lead">
+    A scan looks for the devices on your network and tells you which ones
+    need fixing, and how.
+  </p>
+  <h2>Run your first scan</h2>
+  <ol class="steps">
+    <li>Open <strong>Settings</strong> at the top of the page and check that the subnet is your own network. It is filled in for you when it can be detected.</li>
+    <li>Press <strong>Scan My Network</strong>. Keep this page open to follow its progress.</li>
+    <li>When it finishes, your devices are listed here, the ones that need attention first.</li>
+  </ol>
+  <p class="aside">
+    <strong>Dry Run</strong> is on by default, so a first scan finds devices and
+    open ports but tries no passwords and looks up no known CVEs. Turn it off in
+    Settings when you are ready for those checks. Only scan a network you own or
+    have permission to test.
+  </p>
+
+{% elif summary.state == 'running' %}
+  <h1>A scan is running.</h1>
+  <p class="lead">Results appear here when it finishes. <a href="/">Refresh this page</a> to check.</p>
+  {% if scan.progress %}<p>Last update: {{ scan.progress }}</p>{% endif %}
+
+{% elif summary.state == 'failed' %}
+  <h1>The last scan did not finish.</h1>
+  <p class="lead">Check the subnet in <strong>Settings</strong>, then press <strong>Scan My Network</strong> to try again.</p>
+  {% if scan.progress %}<p>The scanner reported: <span class="mono">{{ scan.progress }}</span></p>{% endif %}
+
+{% elif summary.state == 'empty' %}
+  <h1>No devices found.</h1>
+  <p class="lead">The last scan of <span class="mono">{{ scan.network_range }}</span> finished without finding any devices.</p>
+  <h2>What to check</h2>
+  <ol class="steps">
+    <li>Open <strong>Settings</strong> and make sure the subnet matches your network.</li>
+    <li>Make sure this computer is connected to the network you want to scan, not a guest network or VPN.</li>
+    <li>Press <strong>Scan My Network</strong> to try again.</li>
+  </ol>
+
 {% else %}
-
-  <!-- Device table -->
-  <div class="overflow-x-auto rounded-lg border border-gray-800">
-    <table class="w-full text-sm">
-      <thead class="bg-gray-900 text-gray-400 uppercase text-xs tracking-wide">
-        <tr>
-          <th class="px-4 py-3 text-left">Device / IP</th>
-          <th class="px-4 py-3 text-left">Hostname</th>
-          <th class="px-4 py-3 text-left">Type</th>
-          <th class="px-4 py-3 text-left">Vendor</th>
-          <th class="px-4 py-3 text-center">Open Ports</th>
-          <th class="px-4 py-3 text-center">Risk Score</th>
-          <th class="px-4 py-3 text-center">Risk Level</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-800">
-        {% for device in devices %}
-        {% set risk = device.risk_level | default('low') | lower %}
-        {% set row_class = {
-            'critical': 'bg-red-950 hover:bg-red-900',
-            'high':     'bg-orange-950 hover:bg-orange-900',
-            'medium':   'bg-yellow-950 hover:bg-yellow-900',
-            'low':      'bg-gray-900 hover:bg-gray-800',
-        }.get(risk, 'bg-gray-900 hover:bg-gray-800') %}
-        {% set badge = {
-            'critical': 'bg-red-600 text-white',
-            'high':     'bg-orange-500 text-white',
-            'medium':   'bg-yellow-500 text-black',
-            'low':      'bg-green-700 text-white',
-        }.get(risk, 'bg-gray-600 text-white') %}
-        <tr class="{{ row_class }} cursor-pointer transition-colors"
-            onclick="window.location='/device/{{ device.ip_address }}'">
-          <td class="px-4 py-3 font-mono font-medium text-white">{{ device.ip_address }}</td>
-          <td class="px-4 py-3 text-gray-300">{{ device.hostname or '—' }}</td>
-          <td class="px-4 py-3 text-gray-300 capitalize">{{ device.device_type or 'Unknown' }}</td>
-          <td class="px-4 py-3 text-gray-400">{{ device.vendor or '—' }}</td>
-          <td class="px-4 py-3 text-center text-gray-300">
-            {% if device.ports %}
-              <span class="font-mono text-xs">{% for p in device.ports %}{{ p.port }}{% if not loop.last %}, {% endif %}{% endfor %}</span>
-            {% else %}
-              <span class="text-gray-600">—</span>
-            {% endif %}
-          </td>
-          <td class="px-4 py-3 text-center font-bold text-white">{{ device.risk_score | default(0) }}</td>
-          <td class="px-4 py-3 text-center">
-            <span class="px-2 py-0.5 rounded text-xs font-semibold uppercase {{ badge }}">
-              {{ risk }}
-            </span>
-            {# A failed NVD lookup scores nothing, so say so here: without
-               this a device that was never checked would read as clean. #}
-            {% if device.vulnerabilities | selectattr('vuln_type', 'equalto', 'cve_lookup_unavailable') | list %}
-            <div class="mt-1 text-xs text-amber-400"
-                 title="The CVE lookup did not complete for at least one service on this device. Open the device for details, then scan again.">
-              CVE check incomplete
-            </div>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  <!-- Scan history -->
-  {% if scan_history %}
-  <div class="mt-8">
-    <h2 class="text-sm text-gray-400 uppercase tracking-wide mb-3">Recent Scans</h2>
-    <div class="flex flex-col gap-1">
-      {% for scan in scan_history %}
-      <div class="text-xs text-gray-500 font-mono">
-        {{ scan.scan_timestamp }} — {{ scan.scan_type }} — {{ scan.network_range }} — {{ scan.devices_found }} devices
-      </div>
-      {% endfor %}
-    </div>
-  </div>
+  <h1>{% for sentence in summary.headline %}<span class="sentence">{{ sentence }}</span> {% endfor %}</h1>
+  {% for note in summary.notes %}
+  <p class="lead">{{ note }}</p>
+  {% endfor %}
+  {% if scan %}
+  <p class="scan-line">
+    {{ scan.scan_type | scan_type_label }} of <span class="mono">{{ scan.network_range }}</span>,
+    {{ when(scan.scan_timestamp) }}{% if scan.duration_sec %}, took {{ scan.duration_sec | duration_text }}{% endif %}.
+  </p>
   {% endif %}
 
+  {# Explicit roles: the narrow layout changes display, which can otherwise
+     make browsers stop treating this as a table. #}
+  <table class="data devices" role="table">
+    <caption class="sr-only">Devices, highest risk first</caption>
+    <thead role="rowgroup">
+      <tr role="row">
+        <th scope="col" role="columnheader">Risk</th>
+        <th scope="col" role="columnheader">Device</th>
+        <th scope="col" role="columnheader">Type</th>
+        <th scope="col" role="columnheader">Fix first</th>
+        <th scope="col" role="columnheader">Open ports</th>
+        <th scope="col" role="columnheader" class="num">Score</th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      {% for device in devices %}
+      {% set to_fix = fixes(device) %}
+      <tr role="row" onclick="openRow(event, this)">
+        <td role="cell" class="cell-risk">{{ severity(device.risk_level) }}</td>
+        <td role="cell" class="cell-device">
+          <a href="/device/{{ device.ip_address }}"{% if not device.hostname %} class="mono"{% endif %}>{{ device.hostname or device.ip_address }}</a>
+          {% if device.hostname %}<span class="mono sub">{{ device.ip_address }}</span>{% endif %}
+        </td>
+        <td role="cell" class="cell-type">{{ device.device_type | humanize }}</td>
+        <td role="cell" class="cell-fix">
+          {% if to_fix %}
+            {{ to_fix[0].title }}
+            {% if to_fix | length > 1 %}<span class="sub">and {{ to_fix | length - 1 }} more</span>{% endif %}
+          {% elif scan and scan.scan_type == 'discovery' %}
+            <span class="quiet">Not checked</span>
+          {% else %}
+            <span class="quiet">Nothing found</span>
+          {% endif %}
+          {# A failed NVD lookup scores nothing, so say so here: without
+             this a device that was never checked would read as clean. #}
+          {% if device.vulnerabilities | selectattr('vuln_type', 'equalto', 'cve_lookup_unavailable') | list %}
+          <span class="sub" title="The CVE lookup did not complete for at least one service on this device. Open the device for details, then scan again.">CVE check incomplete</span>
+          {% endif %}
+        </td>
+        <td role="cell" class="cell-ports">
+          {%- if device.ports %}<span class="mono">{{ device.ports | map(attribute='port') | join(', ') }}</span>
+          {%- else %}<span class="quiet">None found</span>{% endif -%}
+        </td>
+        <td role="cell" class="cell-score num"><span class="score-label">Score </span>{{ device.risk_score | default(0) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="help">Score runs from 0 to 100. Higher means more, or more serious, problems.</p>
+{% endif %}
+
+{% if scan_history and summary.state != 'none' %}
+  <h2>Recent scans</h2>
+  <ul class="history">
+    {% for past in scan_history %}
+    <li>
+      {{ when(past.scan_timestamp) }}
+      <span>
+        {{ past.scan_type | scan_type_label }} of <span class="mono">{{ past.network_range }}</span>:
+        {% if past.status == 'running' %}running
+        {% elif past.status == 'failed' %}did not finish
+        {% else %}{{ past.devices_found }} device{{ '' if past.devices_found == 1 else 's' }}{% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
 {% endif %}
 {% endblock %}

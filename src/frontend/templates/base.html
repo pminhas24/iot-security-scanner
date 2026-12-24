@@ -1,110 +1,110 @@
+{% from "_macros.html" import severity -%}
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
   <title>{% block title %}IoT Scanner{% endblock %}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>tailwind.config = { darkMode: 'class' }</script>
-  <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script src="{{ url_for('static', filename='vendor/htmx-1.9.12.min.js') }}" defer></script>
 </head>
-<body class="bg-gray-950 text-gray-100 min-h-screen">
+<body>
+  <a href="#content" class="skip-link">Skip to results</a>
 
-  <!-- Header -->
-  <header class="bg-gray-900 border-b border-gray-800 px-6 py-3 flex flex-wrap items-center gap-4">
-    <a href="/" class="font-bold text-lg text-white tracking-tight">IoT Scanner</a>
+  <header class="site-header">
+    <div class="page site-header-row">
+      <a href="/" class="site-name">IoT Scanner</a>
 
-    <div class="flex gap-5 text-sm ml-2">
-      <span class="text-red-400">🔴 Critical: <strong id="count-critical">{{ risk_summary.critical if risk_summary else 0 }}</strong></span>
-      <span class="text-orange-400">🟠 High: <strong id="count-high">{{ risk_summary.high if risk_summary else 0 }}</strong></span>
-      <span class="text-yellow-400">🟡 Med: <strong id="count-medium">{{ risk_summary.medium if risk_summary else 0 }}</strong></span>
-      <span class="text-green-400">🟢 Low: <strong id="count-low">{{ risk_summary.low if risk_summary else 0 }}</strong></span>
-    </div>
+      <ul class="totals" aria-label="Devices by risk">
+        {% for level in ('critical', 'high', 'medium', 'low') %}
+        <li>{{ severity(level) }} <strong id="count-{{ level }}">{{ risk_summary[level] if risk_summary else 0 }}</strong></li>
+        {% endfor %}
+      </ul>
 
-    <div class="ml-auto flex gap-2">
-      <button id="scan-btn"
-              onclick="startScan()"
-              class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-1.5 rounded text-sm font-medium transition-colors">
-        Scan My Network
-      </button>
-      <button onclick="toggleSettings()"
-              class="bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded text-sm transition-colors">
-        ⚙ Settings
-      </button>
+      <div class="site-actions">
+        <button id="settings-btn" type="button" onclick="toggleSettings()"
+                aria-expanded="false" aria-controls="settings-panel"
+                class="button">Settings</button>
+        <button id="scan-btn" type="button" onclick="startScan()"
+                class="button button-primary">Scan My Network</button>
+      </div>
     </div>
   </header>
 
   <!-- Settings panel (hidden by default) -->
-  <div id="settings-panel" class="hidden bg-gray-900 border-b border-gray-800 px-6 py-4">
-    <form onsubmit="saveSettings(event)" class="flex flex-wrap gap-4 items-end">
-      <div>
-        <label class="block text-xs text-gray-400 mb-1 uppercase tracking-wide">Subnet</label>
-        <input id="setting-subnet" type="text" placeholder="192.168.1.0/24"
-               class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm w-48 focus:outline-none focus:border-blue-500">
+  <section id="settings-panel" class="hidden settings" aria-labelledby="settings-title">
+    <form onsubmit="saveSettings(event)" class="page">
+      <h2 id="settings-title">Scan settings</h2>
+      <div class="settings-grid">
+        <div class="field">
+          <label for="setting-subnet">Subnet</label>
+          <input id="setting-subnet" type="text" placeholder="192.168.1.0/24"
+                 autocomplete="off" spellcheck="false" aria-describedby="subnet-help"
+                 class="input mono">
+          <p id="subnet-help" class="help">The range of addresses to scan. Filled in for you when it can be detected.</p>
+        </div>
+        <div class="field">
+          <label for="setting-depth">Scan depth</label>
+          <select id="setting-depth" class="input">
+            <option value="full">Full (ports, known CVEs and password tests)</option>
+            <option value="quick">Quick (ports + known CVEs, no password tests)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="setting-ports">Custom ports</label>
+          <input id="setting-ports" type="text" placeholder="22,80,443,8080"
+                 autocomplete="off" spellcheck="false" aria-describedby="ports-help"
+                 class="input mono">
+          <p id="ports-help" class="help">Leave empty to check the usual ones.</p>
+        </div>
+        <div class="field field-wide">
+          <label class="check">
+            <input id="setting-dryrun" type="checkbox" checked aria-describedby="dryrun-help">
+            <span>Dry Run</span>
+          </label>
+          <p id="dryrun-help" class="help">
+            Recommended. While this is on, no passwords are tried and no CVEs
+            are looked up.
+          </p>
+        </div>
+        <div class="field field-wide">
+          <label class="check">
+            <input id="setting-cve" type="checkbox" aria-describedby="cve-help">
+            <span>Check known CVEs (NVD)</span>
+          </label>
+          <p id="cve-help" class="help">
+            On by default. Compares the services found with the NVD
+            vulnerability database: the name and version of each identified
+            service (nothing else) is sent to nvd.nist.gov. Untick to keep scans
+            fully local. This adds scan time, especially without an API key,
+            when NVD allows only 5 requests every 30 seconds. Get a free
+            <a href="https://nvd.nist.gov/developers/request-an-api-key"
+               target="_blank" rel="noopener">NVD API key</a>
+            and set <code>NVD_API_KEY</code> for faster scans.
+          </p>
+        </div>
       </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1 uppercase tracking-wide">Scan Depth</label>
-        <select id="setting-depth"
-                class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-blue-500">
-          <option value="full">Full (ports + fingerprint + vulns)</option>
-          <option value="quick">Quick (ports + known CVEs, no password tests)</option>
-        </select>
-      </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1 uppercase tracking-wide">Custom Ports</label>
-        <input id="setting-ports" type="text" placeholder="22,80,443,8080"
-               class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm w-44 focus:outline-none focus:border-blue-500">
-      </div>
-      <div class="w-full sm:w-56">
-        <label class="flex items-center gap-2 cursor-pointer">
-          <input id="setting-dryrun" type="checkbox" checked class="rounded accent-blue-500">
-          <span class="text-sm text-gray-300">Dry Run</span>
-        </label>
-        <p class="text-xs text-gray-500 mt-1">
-          On by default. Password tests and CVE lookups only run when Dry Run
-          is off.
+      <div role="status">
+        <p id="password-warning" class="hidden warning">
+          <strong>With these settings, a scan will try default passwords on every device it finds.</strong>
+          Only do this on a network you own or have permission to test. To
+          avoid it, turn on Dry Run or choose Quick.
         </p>
       </div>
-      <div class="w-full sm:w-72">
-        <label class="flex items-center gap-2 cursor-pointer">
-          <input id="setting-cve" type="checkbox" class="rounded accent-blue-500">
-          <span class="text-sm text-gray-300">Check known CVEs (NVD)</span>
-        </label>
-        <p class="text-xs text-gray-500 mt-1">
-          On by default. Cross-references fingerprinted services against the
-          NVD vulnerability database: the name and version of each identified
-          service (nothing else) is sent to nvd.nist.gov. Untick to keep scans
-          fully local. This adds scan time &mdash; especially without an API key,
-          where NVD limits lookups to 5 requests every 30 seconds. Get a free
-          <a href="https://nvd.nist.gov/developers/request-an-api-key"
-             target="_blank" rel="noopener"
-             class="text-blue-400 hover:underline">NVD API key</a>
-          and set <code class="text-gray-400">NVD_API_KEY</code> for faster scans.
-        </p>
-      </div>
-      <button type="submit"
-              class="bg-green-700 hover:bg-green-600 px-4 py-1.5 rounded text-sm transition-colors">
-        Save Settings
-      </button>
+      <button type="submit" class="button button-primary">Save Settings</button>
     </form>
-  </div>
+  </section>
 
-  <!-- Scan progress bar (hidden when idle) -->
-  <div id="progress-container" class="hidden bg-gray-800 border-b border-gray-700 px-6 py-2">
-    <div class="flex items-center gap-3">
-      <div class="animate-spin h-4 w-4 border-2 border-blue-500 border-t-transparent rounded-full flex-shrink-0"></div>
-      <span id="progress-text" class="text-sm text-gray-300">Scanning...</span>
+  <!-- Scan progress (hidden when idle) -->
+  <div id="progress-container" class="hidden progress">
+    <div class="page progress-row">
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="progress-text" role="status">Scanning...</span>
     </div>
   </div>
 
-  <!-- Flash error (optional) -->
-  {% if error %}
-  <div class="bg-red-900 border border-red-700 text-red-200 px-6 py-3 text-sm">
-    ⚠ {{ error }}
-  </div>
-  {% endif %}
-
-  <main class="px-6 py-6">
+  <main id="content" class="page" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
 

@@ -9,8 +9,11 @@ signature lookups silently miss. These tests guard against that drift.
 """
 
 import os
+import sqlite3
 import sys
 import types
+
+import pytest
 
 REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(REPO_ROOT, 'src')
@@ -27,7 +30,14 @@ if 'scanner' not in sys.modules:
     _pkg.__path__ = [os.path.join(SRC, 'scanner')]
     sys.modules['scanner'] = _pkg
 
-from scanner.models import DeviceType  # noqa: E402
+from scanner.device_fingerprinting import DeviceFingerprinter  # noqa: E402
+from scanner.models import (  # noqa: E402
+    DeviceFingerprint, DeviceType, PortScanResult, Severity,
+    VulnerabilityDetail,
+)
+from scanner.network_discovery import SERVICE_NAMES, DiscoveredDevice  # noqa: E402
+from scanner.port_scanner import PortScanner  # noqa: E402
+from scanner.vulnerability_checker import VulnerabilityChecker  # noqa: E402
 import dev_run  # noqa: E402
 
 
@@ -54,3 +64,59 @@ def test_demo_covers_expected_canonical_types():
     assert expected <= seen, (
         f"Demo data missing expected types: {sorted(expected - seen)}"
     )
+
+
+# ---------------------------------------------------------------------------
+# The demo must look like a real scan (no invented fields, findings or scores)
+# ---------------------------------------------------------------------------
+
+def test_demo_has_no_mac_addresses_or_vendors(tmp_path):
+    """The TCP sweep cannot learn either, so the demo must not show them."""
+    db_path = tmp_path / "demo.db"
+    dev_run.seed_demo_data(str(db_path))
+    conn = sqlite3.connect(db_path)
+    rows = conn.execute(
+        "SELECT mac_address, vendor, manufacturer FROM devices").fetchall()
+    conn.close()
+    assert len(rows) == len(dev_run.DEMO_DEVICES)
+    assert set(rows) == {("", "", "")}
+
+
+@pytest.mark.parametrize("demo", dev_run.DEMO_DEVICES, ids=lambda d: d["hostname"])
+def test_demo_device_is_what_the_real_pipeline_would_report(demo):
+    """Ports, type, port findings and score all come from the real rules."""
+    scanner = PortScanner()
+    ports = []
+    for number, _, service, product, version, dangerous, reason, severity in (
+        demo["ports"]
+    ):
+        assert number in PortScanner.DEFAULT_PORTS
+        real = scanner._classify_port(
+            number, SERVICE_NAMES[number], product, version)
+        assert (service, bool(dangerous), reason, severity) == (
+            real.service, real.is_dangerous, real.danger_reason,
+            real.severity.value)
+        ports.append(real)
+
+    match = DeviceFingerprinter()._match_hostname_pattern(demo["hostname"])
+    assert match is not None and match[0].value == demo["device_type"]
+
+    device = DiscoveredDevice(demo["ip"], hostname=demo["hostname"])
+    checker = VulnerabilityChecker(test_credentials=False)
+    expected = checker.check(
+        device,
+        PortScanResult(demo["ip"], ports, [p for p in ports if p.is_dangerous]),
+        DeviceFingerprint(demo["ip"], device_type=demo["device_type"]),
+    )
+    expected_rows = {
+        (v.vuln_type, v.severity.value, v.details, v.remediation, v.port)
+        for v in expected.vulnerabilities
+    }
+    assert expected_rows <= set(demo["vulns"])
+
+    findings = [
+        VulnerabilityDetail(kind, Severity(severity), details, fix, port)
+        for kind, severity, details, fix, port in demo["vulns"]
+    ]
+    assert checker._compute_risk_score(findings) == (
+        demo["risk_score"], demo["risk_level"])
