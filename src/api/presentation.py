@@ -25,10 +25,12 @@ FINDING_LABELS = {
     "cve_truncated": "More CVEs not shown",
     "cve_lookup_unavailable": "CVE check incomplete",
     "default_credentials_check": "Password test not run",
+    "default_credentials_inconclusive": "Password test inconclusive",
 }
 
 # Findings that record a check which did not happen, not a problem.
-NOT_CHECKED = ("cve_lookup_unavailable", "default_credentials_check")
+NOT_CHECKED = ("cve_lookup_unavailable", "default_credentials_check",
+               "default_credentials_inconclusive")
 
 # Findings that share a cause, and so a fix, when they name the same port.
 FIX_GROUPS = {

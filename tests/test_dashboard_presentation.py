@@ -170,11 +170,11 @@ def test_checks_that_did_not_run_are_not_listed_as_fixes():
 
 
 def test_port_risk_matches_the_finding_not_the_raw_port_table():
-    """Telnet's table rating is critical, but on a router it is downgraded."""
-    port = {"port": 23, "severity": "critical"}
-    found = {"vulnerabilities": [_finding("dangerous_port", "high", 23)]}
-    assert presentation.port_risk(found, port) == ("high", "")
-    assert presentation.port_risk({"vulnerabilities": []}, port) == ("critical", "")
+    """RTSP's table rating is high, but on a camera it is downgraded."""
+    port = {"port": 554, "severity": "high"}
+    found = {"vulnerabilities": [_finding("dangerous_port", "medium", 554)]}
+    assert presentation.port_risk(found, port) == ("medium", "")
+    assert presentation.port_risk({"vulnerabilities": []}, port) == ("high", "")
 
 
 def test_port_risk_says_why_when_the_open_port_is_not_the_reason():

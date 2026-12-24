@@ -231,6 +231,9 @@ def login_attempts(monkeypatch):
     fake_paramiko.AuthenticationException = type(
         "AuthenticationException", (fake_paramiko.SSHException,), {}
     )
+    fake_paramiko.BadAuthenticationType = type(
+        "BadAuthenticationType", (fake_paramiko.AuthenticationException,), {}
+    )
     monkeypatch.setitem(sys.modules, "paramiko", fake_paramiko)
     monkeypatch.setattr("requests.get", http_get)
 

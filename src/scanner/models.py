@@ -169,12 +169,33 @@ class VulnerabilityDetail:
 
 
 @dataclass
+class CredentialCheck:
+    """
+    What the default-password check did on one service.
+
+    status is one of:
+        found        a default password was accepted
+        tested       every pair was tried and refused
+        partial      some pairs were refused, then the check had to stop
+        not_tested   nothing was learned; reason says why
+        dry_run      nothing was tried because this is a dry run
+    """
+    service: str
+    port: int
+    status: str = "not_tested"
+    pairs_tried: int = 0
+    pairs_total: int = 0
+    reason: str = ""
+
+
+@dataclass
 class VulnerabilityReport:
     """Aggregate vulnerability results for a single device."""
     ip_address: str
     risk_score: int = 0
     risk_level: str = "low"
     vulnerabilities: list[VulnerabilityDetail] = field(default_factory=list)
+    credential_checks: list[CredentialCheck] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {

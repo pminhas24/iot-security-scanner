@@ -93,9 +93,22 @@ Scores are capped at 100. The final score maps to a risk level:
 | 30 – 49 | Medium |
 | 0 – 29 | Low |
 
-**Context-aware severity:** Severity is not applied uniformly. If a port is expected for the identified device type (e.g., port 554/RTSP on a camera, port 23/Telnet on a router), the severity is downgraded — preventing false inflation of risk scores for properly configured devices. Unexpected dangerous ports on the same device type receive full severity weight.
+**Context-aware severity:** Severity is not applied uniformly. If a port is expected for the identified device type (e.g., port 554/RTSP on a camera, port 80/HTTP on a router), the severity is downgraded — preventing false inflation of risk scores for properly configured devices. Unexpected dangerous ports on the same device type receive full severity weight.
 
 > **Note:** A device with at least one CRITICAL finding is always rated at least High: if its points add up to less than 50, the score is raised to 50. This applies to the number as well as the label, so one critical finding is never diluted by otherwise clean ports. The one exception is a lower-confidence CVE finding (`cve_possible`, see [CVE Lookup](#cve-lookup)), which is not strong enough evidence to rate a device High by itself; a CRITICAL version match on a distribution build rates the device at least Medium (score 30).
+
+---
+
+## What the password check tries
+
+A device that locks after a few wrong passwords must not be locked by a scan, so the limits come first:
+
+- At most **3 failed logins per device**, counted across SSH, Telnet and web logins, with 2 seconds between attempts.
+- The pairs are `admin/admin`, `root/root` and `pi/raspberry`, in that order. Services are tested in the order SSH, Telnet, HTTP.
+- On Telnet and HTTP a **made-up login** goes first and counts as one of the 3. A service that accepts it would accept anything, so it is reported as inconclusive and not as a default password. That leaves room for the first two pairs. After any accepted pair another made-up login confirms it.
+- SSH that only takes keys, and a web server that answers 403, 423 (locked) or 429 (too many requests), are left alone at once.
+
+So a device with SSH open usually has only SSH tested: its three failed logins use up the limit. `--dry-run` shows how many pairs each service would get.
 
 ---
 
@@ -242,7 +255,7 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
   - *CVE lookup:* about 6 seconds per distinct service without an NVD API key, under 1 second with one. If NVD is unreachable, up to 30 seconds for each of the first 3 failed lookups, then no more.
   - *Overall:* a full check of a typical home /24 takes roughly 10 to 20 minutes. Scanning one device with `-t` takes well under a minute.
 - **Web dashboard scan triggers** dispatch scans as a **daemon background thread**, returning immediately with a "started" response. A running-scan record in the database prevents concurrent overlapping scans (a second start request gets HTTP 409).
-- **Credential testing** is deliberately rate-limited (2-second delay between attempts, 5-attempt cap per service, 3-consecutive-failure lockout) to protect target devices from accidental denial of service.
+- **Credential testing** is deliberately rate-limited (2-second delay between attempts, 5-attempt cap and 3-failure lockout per service, and at most 3 failed logins per device across all its services) to protect target devices from accidental denial of service.
 
 ---
 
@@ -253,7 +266,7 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 - Only run this scanner against networks and devices you control or have been given written permission to assess.
 - Use `--dry-run` to see which credential tests would run without attempting any logins. It also skips the CVE lookup. Discovery, port scanning and banner reading still connect to the target.
 - The CVE lookup sends identified product names and versions to `services.nvd.nist.gov`. Use `--no-cve-lookup` (or untick the dashboard setting) to keep a scan entirely on your own network.
-- The credential tester includes hard limits (`max_attempts=5`, `lockout_threshold=3`) specifically to avoid triggering account lockouts on target devices. Do not modify these values carelessly.
+- The credential tester includes hard limits (`max_attempts=5`, `lockout_threshold=3`, `max_failed_logins=3`) specifically to avoid triggering account lockouts on target devices. Do not modify these values carelessly.
 - Telnet probing uses raw socket I/O with built-in delays to avoid overwhelming resource-constrained firmware.
 - Scan activity is logged to the console; pass `--log-file scan.log` to also keep a file for audit trail purposes.
 - Results stored in the database may contain sensitive device and credential information — restrict access to the `iot_scanner.db` file accordingly.
@@ -520,9 +533,9 @@ iot-security-scanner/
 
 | Capability | Details |
 |---|---|
-| Default Credential Testing | A built-in list of 17 username/password pairs for SSH, Telnet, and HTTP Basic Auth; at most 5 are tried per service |
+| Default Credential Testing | Tries `admin/admin`, `root/root` and `pi/raspberry`, in that order, on SSH, Telnet and HTTP Basic Auth, and stops at 3 failed logins per device. See [What the password check tries](#what-the-password-check-tries) |
 | Dangerous Protocol Detection | Flags Telnet (CRITICAL), FTP (HIGH), RTSP (HIGH), HTTP (MEDIUM) |
-| Context-Aware Severity | Severity downgraded when a port is expected for the identified device type (never when only the MAC vendor suggests that type) |
+| Context-Aware Severity | Telnet is never downgraded. For other ports, severity downgraded when a port is expected for the identified device type (never when only the MAC vendor suggests that type) |
 | Banner Grabbing | HTTP `Server` headers and page titles extracted for fingerprinting |
 | UPnP Enumeration | Unicast M-SEARCH to the device and device description XML parsing, when a UPnP port is found open |
 | Service Version Detection | Product and version read from SSH, FTP and plain-HTTP banners during a vulnerability check |
@@ -537,7 +550,7 @@ iot-security-scanner/
 - MAC addresses and vendors are only known for devices on the same local network as the scanner, and not on macOS or inside Docker Desktop. Phones and laptops that use a random MAC address show no vendor
 - A device that answers no probe is only found through the ARP table, so on another subnet it can still be missed
 - Subnet detection assumes a /24 mask; non-standard CIDRs require manual `-r` input
-- Default credential list covers common IoT defaults only — not a full brute-force tool
+- The default-password check is narrow: three pairs, and at most 3 failed logins per device, so a device with several services has only the first ones tested. Web login forms are not tested, only HTTP Basic Auth
 - Service versions are only identified for SSH, FTP and plain-HTTP servers that announce them; services behind TLS are not identified
 - CVE matching compares version numbers only: a match means "may be affected", and distribution-patched software is only recognised when its banner names the distribution (see [CVE Lookup](#cve-lookup))
 - Scans are sequential and slow: about 10 minutes to sweep a /24 before any results
