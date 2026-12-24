@@ -274,3 +274,102 @@ def test_cve_status_line_is_unchanged_for_a_real_clean_answer(nvd):
     assert _cve_line(scan, _check(scan)) == (
         "CVE check: 1 service(s) checked, no known CVEs found")
     assert isinstance(cli.build_parser(), argparse.ArgumentParser)
+
+
+# --- Found in review ------------------------------------------------------
+
+@pytest.mark.parametrize("banner, expected", [
+    (b"220 Microsoft FTP Service\r\n", ("Microsoft FTP Service", "")),
+    (b"220-FileZilla Server 1.7.0\r\n", ("FileZilla", "1.7.0")),
+    (b"220-FileZilla Server version 0.9.41 beta\r\n", ("FileZilla", "0.9.41")),
+    (b"220 ProFTPD Server (Debian) [::ffff:10.0.0.1]\r\n", ("ProFTPD", "")),
+    (b"220 (vsFTPd)\r\n", ("vsFTPd", "")),
+    (b"220---------- Welcome to Pure-FTPd [TLS] ----------\r\n", ("Pure-FTPd", "")),
+    (b"220 Welcome to my device\r\n", None),
+])
+def test_ftp_servers_that_name_themselves_are_noticed(banner, expected):
+    assert identify_service(21, banner) == expected
+
+
+@pytest.mark.parametrize("banner, expected", [
+    (b"HTTP/1.0 200 OK\r\nServer: nginx\r\n\r\n<p>\r\nServer: lighttpd/1.4.99</p>",
+     ("nginx", "")),
+    (b"HTTP/1.0 200 OK\r\n\r\nSSH-2.0-OpenSSH_for_Windows_9.5\r\n", None),
+    (b"HTTP/1.0 200 OK\r\nX-Backend-Server: foo/1.0\r\nServer: nginx/1.18.0\r\n\r\n",
+     ("nginx", "1.18.0")),
+])
+def test_only_the_real_header_identifies_a_web_server(banner, expected):
+    assert identify_service(80, banner) == expected
+
+
+def test_a_major_version_alone_is_not_enough_to_call_a_service_clean(nvd):
+    # "ServerTokens Major" makes Apache announce just "Apache/2".
+    report = _check(_scan(b"HTTP/1.0 200 OK\r\nServer: Apache/2\r\n\r\n"))
+    assert _kinds(report) == ["cve_lookup_unavailable"]
+
+
+def test_other_platform_cves_never_push_out_one_that_applies(nvd):
+    nvd.cves.extend(_cve(f"CVE-2026-1{i}", 10.0, _limited_to(LINUX))
+                    for i in range(5))
+    nvd.cves.append(_cve("CVE-2026-9", 9.8, ANYWHERE))
+
+    report = _check(_scan(WINDOWS_BANNER))
+
+    assert report.vulnerabilities[0].details.startswith("CVE-2026-9:")
+    assert report.risk_level == "medium"
+
+
+@pytest.mark.parametrize("configurations, description", [
+    (ANYWHERE, "All platforms including Windows; harder to exploit on musl."),
+    (ANYWHERE, "On glibc systems exploitation is harder."),
+    (_limited_to(LINUX) + [{"nodes": [{"cpeMatch": [
+        {"criteria": "cpe:2.3:o:microsoft:windows_server_2022:-:*:*:*:*:*:*:*",
+         "vulnerable": True}]}]}], "A flaw."),
+    ([{"operator": "AND", "nodes": [
+        {"operator": "OR", "cpeMatch": [_entry()]},
+        {"operator": "OR", "negate": True, "cpeMatch": [LINUX]}]}], "A flaw."),
+])
+def test_a_cve_is_not_played_down_when_windows_may_be_affected(
+        nvd, configurations, description):
+    nvd.cves.append(_cve("CVE-2026-0003", 9.8, configurations, description))
+    assert _check(_scan(WINDOWS_BANNER)).risk_level == "medium"
+
+
+def test_other_windows_servers_are_not_raised_by_a_linux_only_cve(nvd):
+    apache = _entry("cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*")
+    nvd.cves.append(_cve("CVE-2026-0004", 9.8, [{"operator": "AND", "nodes": [
+        {"operator": "OR", "cpeMatch": [apache]},
+        {"operator": "OR", "cpeMatch": [LINUX]}]}]))
+
+    on_windows = _check(_scan(
+        b"HTTP/1.0 200 OK\r\nServer: Apache/2.4.49 (Win64)\r\n\r\n"))
+    elsewhere = _check(_scan(
+        b"HTTP/1.0 200 OK\r\nServer: Apache/2.4.49\r\n\r\n"))
+
+    assert (on_windows.risk_level, elsewhere.risk_level) == ("low", "high")
+
+
+def test_windows_and_upstream_openssh_ask_nvd_the_same_question(monkeypatch):
+    # They share a cache entry, so the fallback search must match too.
+    monkeypatch.setattr(cve_lookup.time, "sleep", lambda _s: None)
+    keywords = []
+
+    def fake_get(url, params=None, **_kwargs):
+        if "cpeName" in params:
+            return _Response({}, 404)
+        keywords.append(params["keywordSearch"])
+        return _Response({"vulnerabilities": []})
+
+    monkeypatch.setattr(cve_lookup.requests, "get", fake_get)
+    cache = CveCache(InMemoryCveStore())
+    _check(_scan(b"SSH-2.0-OpenSSH_for_Windows_9.5\r\n"), cache)
+    _check(_scan(b"SSH-2.0-OpenSSH_9.5\r\n"), cache)
+    assert keywords == ["OpenSSH 9.5"]
+
+
+def test_a_corrupt_cache_row_is_looked_up_again(nvd):
+    store = InMemoryCveStore()
+    store.upsert_cve_cache(
+        "v3:cpe:2.3:a:openbsd:openssh:9.9:*:*:*:*:*:*:*", None, "", "", "{broken")
+    _check(_scan(b"SSH-2.0-OpenSSH_9.9\r\n"), CveCache(store))
+    assert len(nvd.calls) == 1

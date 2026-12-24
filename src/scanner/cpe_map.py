@@ -99,7 +99,9 @@ def build_cpe(product: str, version: str) -> Optional[str]:
     if mapped is None:
         return None
     parts = split_version((version or "").strip())
-    if parts is None:
+    # A major version alone ("Apache/2") would only ever match CVEs recorded
+    # against exactly "2", and come back looking clean.
+    if parts is None or "." not in parts[0]:
         return None
     vendor, cpe_product = mapped
     cpe_version, update = parts

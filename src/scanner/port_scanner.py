@@ -28,7 +28,7 @@ from typing import Callable, Optional
 from .models import PortInfo, PortScanResult, Severity
 from .network_discovery import SERVICE_NAMES
 from .cpe_map import build_cpe
-from .service_signatures import detect_distro
+from .service_signatures import detect_distro, is_windows_build
 from .service_signatures import identify_service as _identify_service
 from .tcp_probe import ProbeResult, probe as _tcp_probe, read_banner as _read_banner
 
@@ -152,9 +152,9 @@ class PortScanner:
         for port in ports:
             if not self._is_port_open(ip_address, port):
                 continue
-            product, version, distro = "", "", ""
+            product, version, distro, is_windows = "", "", "", False
             if self.fingerprint:
-                product, version, distro = self._fingerprint_port(
+                product, version, distro, is_windows = self._fingerprint_port(
                     ip_address, port
                 )
             port_info = self._classify_port(
@@ -165,6 +165,7 @@ class PortScanner:
                 cpe=build_cpe(product, version),
             )
             port_info.distro = distro
+            port_info.is_windows = is_windows
             open_ports.append(port_info)
             if port_info.is_dangerous:
                 dangerous_ports.append(port_info)
@@ -221,22 +222,23 @@ class PortScanner:
 
     def _fingerprint_port(
         self, ip_address: str, port: int
-    ) -> tuple[str, str, str]:
+    ) -> tuple[str, str, str, bool]:
         """
-        Best-effort (product, version, distro) for an already-OPEN port.
+        Best-effort (product, version, distro, is_windows) for an
+        already-OPEN port.
 
         distro is the distribution the banner says packaged the software,
-        or "". Returns ("", "", "") on no banner or an unrecognized
+        or "". Returns empty values on no banner or an unrecognized
         banner — this is enrichment, never a reason to fail the scan.
         """
         banner = self._read_banner(ip_address, port, self.connect_timeout)
         if banner is None:
-            return "", "", ""
+            return "", "", "", False
         match = self._identify_service(port, banner)
         if match is None:
-            return "", "", ""
+            return "", "", "", False
         product, version = match
-        return product, version, detect_distro(banner)
+        return product, version, detect_distro(banner), is_windows_build(banner)
 
     def _classify_port(
         self,

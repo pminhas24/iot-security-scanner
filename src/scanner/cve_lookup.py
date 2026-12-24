@@ -108,9 +108,9 @@ LABEL_KEYWORD = (
     "version text only)"
 )
 
-# C libraries that exist only on Linux: a CVE described in terms of one of
-# them cannot apply to a Windows build.
-_LINUX_ONLY_TEXT_RE = re.compile(r"\b(?:musl|glibc)\b", re.IGNORECASE)
+# musl is a C library for Linux only, so a flaw described in terms of it
+# does not apply to a Windows build.
+_LINUX_ONLY_TEXT_RE = re.compile(r"\bmusl\b", re.IGNORECASE)
 
 # cpeMatch keys that bound a version range.
 _VERSION_BOUND_KEYS = (
@@ -436,13 +436,22 @@ def _only_platform(cve: dict, vendor: str, product: str) -> str:
     understood counts as not limited, so a CVE is never played down by
     mistake.
     """
-    if _LINUX_ONLY_TEXT_RE.search(_english_description(cve)):
+    description = _english_description(cve)
+    if "windows" in description.lower() or any(
+        "windows" in ":".join(_cpe_fields(e)[3:]).lower()
+        for e in _cpe_matches(cve)
+    ):
+        return ""
+    if _LINUX_ONLY_TEXT_RE.search(description):
         return "Linux"
 
     limits: list[str] = []
     configurations = cve.get("configurations", [])
     for config in configurations if isinstance(configurations, list) else []:
         nodes = _cpe_nodes(config)
+        if any(node.get("negate") for node, _ in nodes) or (
+                nodes and config.get("negate")):
+            return ""
         config_is_and = config.get("operator") == "AND" if nodes else False
         for node, entries in nodes:
             ours = [e for e in entries if _is_product(e, vendor, product)
@@ -486,10 +495,10 @@ def _is_product(entry: dict, vendor: str, product: str) -> bool:
 
 
 def _target_platform(entry: dict) -> str:
-    """Platform named in a CPE's target_sw field, unless it is Windows."""
+    """Platform named in a CPE's target_sw field, or ""."""
     fields = _cpe_fields(entry)
     target = fields[10].lower() if fields else ""
-    if target in ("", "*", "-") or "windows" in target:
+    if target in ("", "*", "-"):
         return ""
     return "Linux" if "linux" in target else target
 
@@ -497,7 +506,7 @@ def _target_platform(entry: dict) -> str:
 def _other_platform(entries: list[dict]) -> str:
     """
     Name the platform a set of alternatives requires, or "" if one of them
-    is Windows or is not a platform at all.
+    is not a platform at all.
     """
     names: list[str] = []
     for entry in entries:
@@ -507,7 +516,7 @@ def _other_platform(entries: list[dict]) -> str:
         part, vendor, product = fields[2:5]
         if (vendor, product) == ("musl-libc", "musl") or product == "glibc":
             names.append("Linux")
-        elif part != "o" or "windows" in product:
+        elif part != "o":
             return ""
         else:
             names.append("Linux" if "linux" in vendor + product

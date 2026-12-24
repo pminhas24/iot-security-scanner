@@ -102,7 +102,9 @@ class CveCache:
 
         cached = self.db.get_cached_cves(cache_key)
         if cached and self._is_fresh(cached.get("queried_at")):
-            return self._deserialize(cached.get("results_json", "[]"))
+            stored = self._deserialize(cached.get("results_json"))
+            if stored is not None:
+                return stored
 
         # A lookup that fails raises (CveLookupError) and leaves here before
         # the write-back below, so a failure is never stored as "no CVEs"
@@ -138,7 +140,7 @@ class CveCache:
             return None
         cached = self.db.get_cached_cves(cache_key)
         if cached and self._is_fresh(cached.get("queried_at")):
-            return self._deserialize(cached.get("results_json", "[]"))
+            return self._deserialize(cached.get("results_json"))
         return None
 
     @staticmethod
@@ -171,11 +173,16 @@ class CveCache:
         return json.dumps([v.to_dict() for v in results])
 
     @staticmethod
-    def _deserialize(results_json: str) -> list[VulnerabilityDetail]:
+    def _deserialize(
+        results_json: Optional[str],
+    ) -> Optional[list[VulnerabilityDetail]]:
+        """Read a stored result; None (look it up again) if unreadable."""
         try:
             raw = json.loads(results_json)
         except (ValueError, TypeError):
-            return []
+            return None
+        if not isinstance(raw, list) or not all(isinstance(i, dict) for i in raw):
+            return None
         restored: list[VulnerabilityDetail] = []
         for item in raw:
             try:

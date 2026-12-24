@@ -13,21 +13,24 @@ import re
 # Microsoft's port announces "OpenSSH_for_Windows_10.4". It is kept apart from
 # upstream OpenSSH because its version numbers are Microsoft's own (#34).
 _WINDOWS_SSH_RE = re.compile(
-    r"SSH-[\d.]+-OpenSSH_for_Windows(?:_(?P<version>[\w.\-]+))?"
+    r"^SSH-[\d.]+-OpenSSH_for_Windows(?:_(?P<version>[\w.\-]+))?",
+    re.MULTILINE,
 )
 WINDOWS_OPENSSH = "OpenSSH for Windows"
 
 _SSH_RE = re.compile(
-    r"SSH-[\d.]+-(?P<product>[A-Za-z][\w.]*?)_(?P<version>[\w.\-]+)"
+    r"^SSH-[\d.]+-(?P<product>[A-Za-z][\w.]*?)_(?P<version>[\w.\-]+)",
+    re.MULTILINE,
 )
 # The optional "(" is for vsftpd, whose greeting is "220 (vsFTPd 2.3.4)".
 _FTP_RE = re.compile(
-    r"^220[\s\-]+\(?(?P<product>[A-Za-z][\w\-]*)\s+(?P<version>\d[\w.\-]*)",
-    re.MULTILINE,
+    r"^220[\s\-]+\(?(?P<product>[A-Za-z][\w\-]*)(?:\s+(?:server|version))*"
+    r"\s+(?P<version>\d[\w.\-]*)",
+    re.MULTILINE | re.IGNORECASE,
 )
 _HTTP_SERVER_RE = re.compile(
-    r"Server:\s*(?P<product>[A-Za-z][\w\-]*)/(?P<version>[\w.\-]+)",
-    re.IGNORECASE,
+    r"^Server:[ \t]*(?P<product>[A-Za-z][\w\-]*)/(?P<version>[\w.\-]+)",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 _PATTERNS = (_SSH_RE, _FTP_RE, _HTTP_SERVER_RE)
@@ -36,7 +39,13 @@ _PATTERNS = (_SSH_RE, _FTP_RE, _HTTP_SERVER_RE)
 # "Server: nginx"). Without a version it cannot be checked against CVEs, but
 # knowing it is there lets the scan say so instead of staying silent.
 _NAME_ONLY_PATTERNS = (
-    re.compile(r"SSH-[\d.]+-(?P<product>[A-Za-z][A-Za-z.]*)"),
+    re.compile(r"^SSH-[\d.]+-(?P<product>[A-Za-z][A-Za-z.]*)", re.MULTILINE),
+    # An FTP greeting is free text, so only known names count: the first
+    # word of "220 Welcome to my device" is not a product.
+    re.compile(
+        r"^220.*?\b(?P<product>Microsoft FTP Service|FileZilla|ProFTPD|"
+        r"Pure-FTPd|vsFTPd|wu-ftpd|Serv-U|bftpd|uftpd)\b",
+        re.IGNORECASE | re.MULTILINE),
     re.compile(r"^Server:[ \t]*(?P<product>[A-Za-z][\w\-]*)",
                re.IGNORECASE | re.MULTILINE),
 )
@@ -56,7 +65,7 @@ def identify_service(port: int, banner: bytes) -> tuple[str, str] | None:
         "" when the software gives its name only. Never raises — decoding
         is defensive against malformed bytes.
     """
-    text = banner.decode("utf-8", errors="replace")
+    text = _banner_head(banner)
     match = _WINDOWS_SSH_RE.search(text)
     if match:
         return WINDOWS_OPENSSH, match.group("version") or ""
@@ -64,13 +73,32 @@ def identify_service(port: int, banner: bytes) -> tuple[str, str] | None:
         match = pattern.search(text)
         if match:
             return match.group("product"), match.group("version")
-    # Headers only: a page body may contain any text.
-    head = re.split(r"\r?\n\r?\n", text, maxsplit=1)[0]
     for pattern in _NAME_ONLY_PATTERNS:
-        match = pattern.search(head)
+        match = pattern.search(text)
         if match:
             return match.group("product"), ""
     return None
+
+
+def _banner_head(banner: bytes) -> str:
+    """The banner as text, without the page that follows HTTP headers: a
+    page can contain any text, including another server's banner."""
+    text = banner.decode("utf-8", errors="replace")
+    if text.startswith("HTTP/"):
+        return re.split(r"\r?\n\r?\n", text, maxsplit=1)[0]
+    return text
+
+
+_WINDOWS_BUILD_RE = re.compile(
+    r"^(?:SSH-[\d.]+-OpenSSH_for_Windows|Server:.*(?:\(Win(?:32|64)\)|Microsoft-)"
+    r"|220.*Microsoft FTP Service)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def is_windows_build(banner: bytes) -> bool:
+    """True if the banner says the software runs on Windows."""
+    return bool(_WINDOWS_BUILD_RE.search(_banner_head(banner)))
 
 
 # Distributions that ship their own patched builds of server software.

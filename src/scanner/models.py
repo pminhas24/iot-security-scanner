@@ -59,6 +59,9 @@ class PortInfo:
     # "Debian", ...), or "". Distro builds may carry backported security
     # fixes, so version-based CVE matches against them are weaker.
     distro: str = ""
+    # True when the banner says this is a Windows build, so that CVEs for
+    # another platform are not held against it.
+    is_windows: bool = False
 
     def to_dict(self) -> dict:
         return {
