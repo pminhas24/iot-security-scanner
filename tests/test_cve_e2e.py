@@ -21,11 +21,6 @@ import pytest
 REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(REPO_ROOT, 'src')
 
-# vulnerability_checker imports paramiko at module load for SSH credential
-# testing, which this test doesn't exercise; stub it like the other
-# checker-integration tests do.
-sys.modules.setdefault('paramiko', types.ModuleType('paramiko'))
-
 if 'scanner' not in sys.modules:
     _pkg = types.ModuleType('scanner')
     _pkg.__path__ = [os.path.join(SRC, 'scanner')]
