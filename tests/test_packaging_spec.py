@@ -67,3 +67,15 @@ def test_spec_excludes_web_and_postgres() -> None:
             f'`--db-type postgresql` branches, so this must be explicit '
             f'rather than relying on it never being found)'
         )
+
+
+def test_spec_bundles_the_vendor_names() -> None:
+    # Without the data file the exe shows no vendor for any device (#38).
+    assert 'mac_vendors.txt.gz' in _spec_text()
+
+
+def test_vendor_names_are_installed_with_the_package() -> None:
+    import tomllib
+    with open(os.path.join(REPO_ROOT, 'pyproject.toml'), 'rb') as f:
+        data = tomllib.load(f)['tool']['setuptools']['package-data']
+    assert '*.gz' in data['scanner']

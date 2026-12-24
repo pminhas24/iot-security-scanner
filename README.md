@@ -14,9 +14,9 @@ IoT Security Scanner performs end-to-end security assessment of network-connecte
 
 ## Features
 
-- **Host Discovery** — TCP sweep (no ICMP) of any subnet, with auto-detected network CIDR
+- **Host Discovery** — TCP sweep (no ICMP) of any subnet, with auto-detected network CIDR, plus the operating system's ARP table to find devices that did not answer and to read MAC addresses and vendors
 - **Port Scanning** — TCP-connect port scan that flags dangerous protocols. During a vulnerability check it also reads each open port's banner to identify the software and version running there (SSH, FTP and plain-HTTP servers)
-- **Device Fingerprinting** — Layered classification (hostname patterns, HTTP headers, UPnP/SSDP, port profiles) covering 12 device types (11 plus "unknown") and 130+ signatures (76 vendor, 23 hostname, 14 HTTP server, 18 port hints); the vendor table is keyed on MAC vendor and never fires, since host discovery no longer learns MAC addresses
+- **Device Fingerprinting** — Layered classification (hostname patterns, MAC vendor, HTTP headers, UPnP/SSDP, port profiles) covering 12 device types (11 plus "unknown") and 130+ signatures (78 vendor, 23 hostname, 14 HTTP server, 18 port hints)
 - **Vulnerability Detection** — Default credential testing (SSH, Telnet, HTTP Basic Auth) with rate limiting and dry-run safety mode
 - **CVE Lookup** — Identified services are checked against the NVD database of known vulnerabilities. On by default with the vulnerability check in the CLI, the exe and the dashboard; see [CVE Lookup](#cve-lookup) for what it sends, how to read the result, and its limits
 - **Risk Scoring** — 0–100 composite score per device with CRITICAL / HIGH / MEDIUM / LOW levels
@@ -45,7 +45,7 @@ IoT Security Scanner performs end-to-end security assessment of network-connecte
 ```
 Phase 1: Network Discovery
   └─ Stdlib TCP ping sweep → active hosts, hostnames (reverse DNS)
-     (no MACs or vendors — that needed the ARP sweep, dropped so discovery runs unprivileged)
+     then the system's ARP table → silent devices, MAC addresses, vendors (no admin rights)
 
 Phase 2: Port Scanning
   └─ Stdlib TCP-connect scan → open ports, dangerous port flags
@@ -53,8 +53,7 @@ Phase 2: Port Scanning
       banner on each open port is also read to identify product and version)
 
 Phase 3: Device Fingerprinting
-  └─ Hostname regex → (MAC vendor table — dormant, no MAC is ever populated) → HTTP Server
-     header + HTML title → UPnP/SSDP M-SEARCH → port-profile heuristic → device type + confidence
+  └─ Hostname regex → MAC vendor → HTTP Server header + HTML title → UPnP/SSDP M-SEARCH → port-profile heuristic → device type + confidence
 
 Phase 4: Vulnerability Detection
   └─ Default credential tests (SSH / Telnet / HTTP Basic Auth)
@@ -173,6 +172,7 @@ The scanner operates primarily in **active mode**, where it directly probes targ
 | Technique | Mode | Details |
 |---|---|---|
 | TCP ping sweep | Active | Stdlib `socket` connect/RST probes against a handful of common ports enumerate live hosts — no ICMP, no elevated privileges |
+| ARP table | Local | After the sweep, reads this computer's own table (`arp -a` on Windows, `/proc/net/arp` on Linux) for devices that did not answer a probe. Sends nothing itself. A MAC address listed for more than 3 addresses is ignored, because that is a router answering for others |
 | TCP connect scan | Active | Stdlib `socket` full TCP handshake per port; the only port-scan technique (no SYN scan) |
 | Banner-based service/version fingerprinting | Active | Runs with the vulnerability check (CLI `--vuln-check`, dashboard Quick and Full scans). Opens one extra connection per open port and reads the banner; on ports 80, 443, 8080 and 8443 it first sends a minimal `GET / HTTP/1.0` request |
 | CVE lookup | Outbound to the internet | Sends each identified product name and version to `services.nvd.nist.gov`; nothing is sent to the scanned devices |
@@ -483,9 +483,11 @@ iot-security-scanner/
 │   ├── scanner/
 │   │   ├── network_discovery.py      # Phase 1: stdlib TCP ping sweep, host enumeration
 │   │   ├── tcp_probe.py              # Shared TCP probe (open / closed / refused) and banner reader
+│   │   ├── arp_table.py              # Reads the system's ARP table; MAC address → vendor
+│   │   ├── mac_vendors.txt.gz        # IEEE's public list of MAC prefixes (June 2026)
 │   │   ├── port_scanner.py           # Phase 2: TCP-connect scan, dangerous port classification
 │   │   ├── service_signatures.py     # Banner → product/version parser, used by the vulnerability check
-│   │   ├── device_fingerprinting.py  # Phase 3: layered device classification (MAC-vendor layer dormant)
+│   │   ├── device_fingerprinting.py  # Phase 3: layered device classification
 │   │   ├── signatures.py             # Vendor/hostname/HTTP/port signature tables (130+ entries)
 │   │   ├── vulnerability_checker.py  # Phase 4: Credential tests, risk scoring
 │   │   ├── cve_lookup.py             # NVD API 2.0 lookup
@@ -532,7 +534,8 @@ iot-security-scanner/
 
 ## Limitations
 
-- No MAC address or vendor detection — host discovery uses a TCP sweep, not ARP, so those fields are always empty
+- MAC addresses and vendors are only known for devices on the same local network as the scanner, and not on macOS or inside Docker Desktop. Phones and laptops that use a random MAC address show no vendor
+- A device that answers no probe is only found through the ARP table, so on another subnet it can still be missed
 - Subnet detection assumes a /24 mask; non-standard CIDRs require manual `-r` input
 - Default credential list covers common IoT defaults only — not a full brute-force tool
 - Service versions are only identified for SSH, FTP and plain-HTTP servers that announce them; services behind TLS are not identified

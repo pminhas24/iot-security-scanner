@@ -14,7 +14,7 @@ from .models import DeviceType
 
 # ---------------------------------------------------------------------------
 # Vendor Signatures
-# Maps lowercase vendor/manufacturer substrings → (DeviceType, confidence)
+# Maps lowercase words in a vendor/manufacturer name → (DeviceType, confidence)
 # ---------------------------------------------------------------------------
 
 VENDOR_SIGNATURES: dict[str, tuple[DeviceType, float]] = {
@@ -26,6 +26,7 @@ VENDOR_SIGNATURES: dict[str, tuple[DeviceType, float]] = {
     "cisco systems": (DeviceType.ROUTER, 0.7),
     "linksys": (DeviceType.ROUTER, 0.7),
     "asus": (DeviceType.ROUTER, 0.6),
+    "asustek": (DeviceType.ROUTER, 0.6),       # Asus, as registered
     "ubiquiti": (DeviceType.ROUTER, 0.7),
     "ubiquiti networks": (DeviceType.ROUTER, 0.7),
     "d-link": (DeviceType.ROUTER, 0.7),
@@ -39,6 +40,7 @@ VENDOR_SIGNATURES: dict[str, tuple[DeviceType, float]] = {
     "huawei": (DeviceType.ROUTER, 0.6),
     "zyxel": (DeviceType.ROUTER, 0.7),
     "mikrotik": (DeviceType.ROUTER, 0.8),
+    "routerboard": (DeviceType.ROUTER, 0.8),   # MikroTik, as registered
 
     # Cameras & Security
     "hikvision": (DeviceType.CAMERA, 0.9),

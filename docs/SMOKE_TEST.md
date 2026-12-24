@@ -228,7 +228,8 @@ All of these must be true:
 
 These are **normal and not failures**:
 
-- `MAC: N/A` and `Vendor: N/A` on every device. This release cannot read them.
+- `MAC: N/A` and `Vendor: N/A` for this computer itself and for devices on another subnet, and
+  `Vendor: N/A` for phones and laptops that use a random MAC address.
 - `Hostname: N/A` on some devices.
 - `Device Type: unknown` on some devices.
 - Fewer devices than you own. Phones, some smart plugs and anything asleep do

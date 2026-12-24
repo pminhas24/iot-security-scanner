@@ -16,6 +16,9 @@ py-modules = ["cli"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+scanner = ["*.gz"]
+
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
 
@@ -23,3 +26,7 @@ dependencies = {file = ["requirements.txt"]}
 # dev_run.py lives at the repo root, outside the installed src/ package —
 # this makes it importable in tests without a sys.path.insert hack.
 pythonpath = ["."]
+markers = [
+    "real_arp_reader: uses the real arp_table.read_neighbours (its I/O faked)",
+    "expects_socket_attempt: checks the no-real-network guard itself",
+]

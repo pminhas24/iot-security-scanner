@@ -52,6 +52,9 @@ jobs:
           }
           if ($missing) { throw "Not bundled in the exe: $($missing -join ', ')" }
           Write-Host "OK: CVE lookup, SSH (paramiko) and their dependencies are bundled."
+          if ((Get-Content build\iot-scanner\PKG-00.toc -Raw) -notmatch 'mac_vendors\.txt\.gz') {
+            throw "The MAC vendor names are not bundled in the exe"
+          }
 
       - name: Check the exe starts (--help)
         run: |

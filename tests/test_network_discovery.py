@@ -76,7 +76,7 @@ def test_discover_hosts_uses_tcp_ping_sweep(monkeypatch):
     assert [d.ip_address for d in devices] == ["192.168.1.20"]
     assert all(d.state == "up" for d in devices)
     assert all(isinstance(d, DiscoveredDevice) for d in devices)
-    assert devices[0].mac_address == ""  # TCP sweep can't learn the MAC
+    assert devices[0].mac_address == ""  # not in the ARP table
 
 
 # ---------------------------------------------------------------------------

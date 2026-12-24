@@ -226,8 +226,8 @@ class DeviceFingerprinter:
         """
         Look up vendor string in the signature database.
 
-        Performs case-insensitive substring matching, returning the
-        longest match for specificity.
+        Matches whole words, ignoring case, and returns the longest match
+        for specificity. "Omega Engineering" is not "ring".
 
         Args:
             vendor: Vendor string from MAC lookup.
@@ -240,7 +240,9 @@ class DeviceFingerprinter:
         best_key_len = 0
 
         for key, value in self.vendor_signatures.items():
-            if key in vendor_lower and len(key) > best_key_len:
+            if len(key) > best_key_len and re.search(
+                rf"(?<![a-z0-9]){re.escape(key)}(?![a-z0-9])", vendor_lower
+            ):
                 best_match = value
                 best_key_len = len(key)
 
