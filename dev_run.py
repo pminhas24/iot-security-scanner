@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-dev_run.py — Run the IoT Scanner dashboard locally without Docker or Nmap.
+dev_run.py — Run the IoT Scanner dashboard locally without Docker.
 
 Seeds a local SQLite database with realistic demo IoT devices so the full
 dashboard (risk counts, device table, detail pages, settings panel) can be
@@ -55,7 +55,10 @@ CREATE TABLE IF NOT EXISTS devices (
     model           TEXT DEFAULT '',
     firmware_version TEXT DEFAULT '',
     risk_score      INTEGER DEFAULT 0,
-    risk_level      TEXT DEFAULT 'low',
+    risk_level      TEXT DEFAULT 'not_assessed',
+    not_assessed_reason TEXT DEFAULT '',
+    password_check  TEXT DEFAULT '',
+    cve_check       TEXT DEFAULT '',
     first_seen      TEXT DEFAULT (datetime('now')),
     last_seen       TEXT DEFAULT (datetime('now')),
     UNIQUE(scan_id, ip_address)

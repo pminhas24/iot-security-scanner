@@ -9,13 +9,16 @@ owners and small business owners. Goal: deployed, publicly accessible, productio
 ## Stack (actual, verified)
 - **Language:** Python 3.11+
 - **Web framework:** Flask (not FastAPI)
-- **Frontend:** HTMX + Tailwind via CDN, served by Flask (not React)
-- **Scanning:** python-nmap 0.7.1, argparse CLI (not Click)
+- **Frontend:** Flask templates with plain JavaScript and HTMX, styled with Tailwind CSS (not React).
+  Nothing is loaded from a CDN: htmx, the fonts and the built stylesheet are in `src/frontend/static/`
+- **Scanning:** pure Python, TCP connects with the stdlib `socket` module plus the system's ARP
+  table; no external scanner program. argparse CLI (not Click)
 - **Database:** SQLite via sqlite3 (PostgreSQL code exists but is broken — ignore it)
 - **Containerization:** Docker + docker-compose
-- **Production server:** Gunicorn behind Nginx (target; dev currently uses Flask dev server)
-- **AI summary:** Anthropic API, claude-sonnet-4-20250514
-- **CVE lookup:** NVD API (https://nvd.nist.gov/developers/vulnerabilities)
+- **Production server:** Gunicorn (in the Docker image); Nginx in front is still to come.
+  `cli.py --web` and `dev_run.py` use the Flask dev server
+- **AI summary:** not built yet (Phase 2; planned with the Anthropic API)
+- **CVE lookup:** NVD API 2.0 (https://nvd.nist.gov/developers/vulnerabilities)
 - **Auth:** Flask-Session + bcrypt (to be added in Phase 2)
 - **Deployment target:** AWS EC2 t3.micro, Ubuntu 22.04, DuckDNS subdomain, Let's Encrypt SSL
 
@@ -24,34 +27,36 @@ owners and small business owners. Goal: deployed, publicly accessible, productio
 iot-security-scanner/
 ├── src/
 │   ├── scanner/
-│   │   ├── network_discovery.py
+│   │   ├── network_discovery.py       # TCP ping sweep, plus the ARP table
+│   │   ├── arp_table.py               # MAC addresses and vendor names (mac_vendors.txt.gz)
+│   │   ├── tcp_probe.py               # The only TCP connect / banner read
 │   │   ├── port_scanner.py
-│   │   ├── device_fingerprinter.py
-│   │   ├── vulnerability_checker.py
-│   │   ├── models.py              # dataclasses, DeviceType enum, RiskLevel enum
-│   │   └── __init__.py
+│   │   ├── service_signatures.py      # Banner -> product and version
+│   │   ├── device_fingerprinting.py   # Device type; signatures.py holds the rules
+│   │   ├── device_http.py             # Every HTTP request to a device goes through here
+│   │   ├── vulnerability_checker.py   # Password check, port findings, risk score
+│   │   ├── cve_lookup.py, cve_cache.py, cpe_map.py, cve_status.py
+│   │   └── models.py                  # dataclasses, DeviceType enum, "not assessed"
 │   ├── database/
-│   │   ├── db_manager.py
-│   │   └── __init__.py
+│   │   └── db_manager.py
 │   ├── api/
-│   │   ├── app.py                 # Flask app, all routes
-│   │   └── __init__.py
-│   └── cli.py                     # argparse CLI entry point
-├── static/
-│   └── app.js                     # HTMX frontend (the live one)
-├── templates/
-│   └── base.html
-├── tests/
-│   └── (pytest test files)
-├── dev_run.py                     # Seeds demo data, starts dev server
-├── Dockerfile
-├── docker-compose.yml
-├── requirements.txt
-├── CLAUDE.md
-├── README.md
-└── .github/
-    └── workflows/
-        └── ci.yml                 # GitHub Actions (to be added Phase 1)
+│   │   ├── app.py                     # Flask app, all routes
+│   │   ├── host_guard.py              # Host header allowlist
+│   │   ├── presentation.py            # Wording and order on the pages
+│   │   └── config.py                  # Saved settings
+│   ├── frontend/
+│   │   ├── templates/
+│   │   ├── static/                    # app.js, built app.css, fonts, htmx
+│   │   └── styles/app.css             # Stylesheet source (Tailwind)
+│   └── cli.py                         # argparse CLI entry point
+├── tests/                             # pytest; no real network (see conftest.py)
+├── scripts/                           # Release and smoke-test scripts
+├── docs/
+├── dev_run.py                         # Seeds demo data, starts dev server
+├── iot-scanner.spec                   # PyInstaller: the standalone Windows exe
+├── Dockerfile, docker-compose.yml
+├── pyproject.toml, requirements.txt, requirements-build.txt
+└── .github/workflows/                 # ci.yml (tests, Docker), build-exe.yml
 ```
 
 ## Build & Run Commands
@@ -76,9 +81,11 @@ docker compose -f docker-compose.prod.yml up -d
 ## Known Issues — Do Not Reintroduce
 - PostgreSQL path in db_manager.py is broken (cursor.description clobbered in loop). 
   SQLite only until explicitly fixed.
-- Flask dev server (app.run) is used in Docker CMD — must be replaced with Gunicorn for prod.
-- Scan state lives in app.config dict — must move to DB before multi-worker deployment.
-- demo data in dev_run.py uses device types not in DeviceType enum — fix taxonomy drift first.
+- The dashboard has no login (Phase 2), so it listens on 127.0.0.1 and refuses unknown Host headers.
+- A failed or skipped check must never read as a safe device: use "not assessed" (`models.py`).
+- Do not loosen the password check's limits: attempts, delay, lockout, failed logins per device.
+- The `Tailwind` build is not automatic: after editing templates or `styles/app.css`, rebuild `app.css`
+  (see README.md).
 
 ## Coding Rules
 - Always write tests before implementing a feature (TDD). Run pytest after every change.
@@ -88,12 +95,12 @@ docker compose -f docker-compose.prod.yml up -d
 - One feature per session. Do not refactor unrelated code while implementing a feature.
 - After any change, run: `pytest tests/ && flake8 src/ tests/`
 - Do not add dependencies without updating requirements.txt.
-- Do not touch static/js/dashboard.js or static/css/style.css — dead code, will be deleted.
+- Do not touch `src/frontend/static/js/dashboard.js` or `src/frontend/static/css/style.css` — dead code, will be deleted.
 
 ## Phase Roadmap
-- **Phase 0 (NOW):** Git cleanup, README accuracy, risk scoring fix, settings wiring
-- **Phase 1:** CI/CD, pyproject.toml, Gunicorn/Nginx, scan state in DB, taxonomy fix
-- **Phase 2:** NVD CVE integration, real-time SSE, auth (bcrypt + Flask-Session), AI summary, PDF export
+- **Phase 0 (done):** Git cleanup, README accuracy, risk scoring fix, settings wiring
+- **Phase 1 (done, except Nginx):** CI/CD, pyproject.toml, Gunicorn/Nginx, scan state in DB, taxonomy fix
+- **Phase 2 (started):** NVD CVE integration and real-time SSE are done; still to do: auth (bcrypt + Flask-Session), AI summary, PDF export
 - **Phase 3:** EC2 deployment, DuckDNS + SSL, monitoring
 
 ## Environment Variables (add to .env, never commit)
@@ -110,7 +117,7 @@ FLASK_SECRET_KEY=      # for Flask-Session
 - Context-aware severity downgrading: SSH on a router is expected, Telnet on a camera is not
 - WAL mode + parameterized queries + transactions with rollback in db_manager.py
 - Non-root Docker user on slim image
-- Rate limiting + lockout threshold in vuln checker to avoid bricking devices
+- Rate limiting, lockout threshold and a per-device cap in vuln checker to avoid bricking devices
 
 ## Agent skills
 

@@ -4,8 +4,15 @@ function toggleSettings() {
   const open = !panel.classList.contains('hidden');
   document.getElementById('settings-btn').setAttribute('aria-expanded', String(open));
   if (open) {
+    _showSettingsError('');
     _loadSettings();
   }
+}
+
+function _showSettingsError(message) {
+  const line = document.getElementById('settings-error');
+  line.textContent = message;
+  line.classList.toggle('hidden', !message);
 }
 
 // Clicking anywhere on a device's row opens it. Its link handles itself, so
@@ -74,11 +81,21 @@ function saveSettings(e) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings),
-  }).then(() => {
+  }).then(async response => {
+    if (!response.ok) {
+      const reply = await response.json().catch(() => ({}));
+      throw new Error(reply.error || `the scanner answered with error ${response.status}`);
+    }
+    _showSettingsError('');
     document.getElementById('settings-panel').classList.add('hidden');
     const button = document.getElementById('settings-btn');
     button.setAttribute('aria-expanded', 'false');
     button.focus();
+  }).catch(error => {
+    // fetch itself only fails when there was no answer at all.
+    const reason = error.name === 'TypeError'
+      ? 'the scanner did not answer. Is it still running?' : error.message;
+    _showSettingsError(`Your settings were not saved: ${reason}`);
   });
 }
 

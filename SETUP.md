@@ -9,7 +9,7 @@ Scan your home or office network for IoT devices and security issues — no comm
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows or Mac) or Docker Engine (Linux)
 - A machine connected to the network you want to scan
 
-> **Admin/root required:** Nmap needs elevated privileges for accurate scanning. Docker Desktop on Windows runs with sufficient privileges. On Linux, run `docker compose up` with `sudo` if you get permission errors.
+No administrator rights are needed for scanning. On Linux, Docker itself may need `sudo`, depending on how it is set up.
 
 ---
 
@@ -20,8 +20,8 @@ Scan your home or office network for IoT devices and security issues — no comm
 Download or clone this repository:
 
 ```bash
-git clone https://github.com/pminhas24/IoT-Scanner.git
-cd IoT-Scanner
+git clone https://github.com/pminhas24/iot-security-scanner.git
+cd iot-security-scanner
 ```
 
 **2. Start the scanner**
@@ -38,7 +38,7 @@ Visit [http://localhost:5000](http://localhost:5000) in your browser.
 
 **4. Scan your network**
 
-Click **Scan My Network**. Devices appear as they're discovered — a typical home network takes 2–5 minutes for a full scan.
+Click **Scan My Network** and keep the page open to follow the progress. The devices are listed when the scan has finished. A typical home network has 254 addresses, and checking them all can take 10 minutes or more.
 
 **5. Stop the scanner**
 
@@ -77,23 +77,22 @@ This also means:
 
 - Auto-detect may find Docker's own network instead of yours. If so, enter your subnet in **Settings**
 - The scanner **can** discover devices and open ports via TCP
-- MAC addresses and vendor names **will not appear** (ARP is not accessible through the VM)
-- For full MAC/vendor data, run on a Linux machine
+- MAC addresses and maker names **will not appear**, and devices that answer on no port are missed, because the VM cannot see your network's ARP table. Run the scanner outside Docker (see `README.md`) or in Docker on Linux to get them
 
 ---
 
 ## Updating
 
 ```bash
-docker compose pull   # if using a published image
-docker compose up --build   # if building locally
+git pull
+docker compose up --build
 ```
 
 ---
 
 ## Data & Privacy
 
-All scan results are stored locally in a Docker volume on your machine. Nothing is sent to any external server.
+Scan results are stored in a Docker volume on your computer. One thing leaves it: when Dry Run is off and the known-CVE check is on, the name and version of each service found (nothing else) is sent to `services.nvd.nist.gov`. Untick **Check known CVEs** in Settings to switch that off.
 
 To delete all stored data:
 
@@ -111,7 +110,4 @@ Another app is using port 5000. Edit the `--bind` line in `Dockerfile` to `127.0
 **Scan finds 0 devices**
 - Make sure your machine is connected to the network (not VPN-only)
 - Check the subnet in Settings — it should match your network (e.g. `192.168.1.0/24`)
-- On Linux, try running with `sudo docker compose up`
-
-**Dashboard shows "Scanner unavailable — Nmap missing"**
-Rebuild the image: `docker compose up --build`
+- With Docker Desktop, turn on host networking (see the note above)

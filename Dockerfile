@@ -1,9 +1,5 @@
 FROM python:3.11-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    nmap \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 
 COPY requirements.txt .
@@ -17,6 +13,7 @@ RUN groupadd -r scanner && useradd -r -g scanner scanner && \
 ENV PYTHONPATH=/app/src
 ENV SCANNER_DB_TYPE=sqlite
 ENV SCANNER_DB_PATH=/data/iot_scanner.db
+ENV CONFIG_PATH=/data/config.json
 
 EXPOSE 5000
 
