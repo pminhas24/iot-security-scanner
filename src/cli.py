@@ -219,17 +219,22 @@ def main() -> None:
         print("=" * 60)
 
         nd = NetworkDiscovery()
+        sweep = _SweepPrinter()
 
         if args.target:
             print(f"\n[*] Scanning target device: {args.target}")
             devices = [nd.scan_device(args.target)]
         elif args.quick:
             print("\n[*] Running quick scan...")
-            devices = nd.quick_scan(args.range, progress=_SweepPrinter())
+            devices = nd.quick_scan(args.range, progress=sweep)
         else:
             print("\n[*] Discovering hosts on network...")
-            devices = nd.discover_hosts(args.range, progress=_SweepPrinter())
+            devices = nd.discover_hosts(args.range, progress=sweep)
 
+        silent = 0 if args.target else len(devices) - sweep.found
+        if silent > 0:
+            print(f"    {silent} more found in this computer's ARP table "
+                  f"(on the network, but they answered no probe)")
         print(f"[+] Found {len(devices)} device(s)")
 
         # Step 2: Port Scanning (Phase 2)
@@ -411,7 +416,7 @@ class _SweepPrinter:
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
-        self._found = 0
+        self.found = 0
         self._last_line: Optional[float] = None
 
     def __call__(self, done: int, total: int, found: int, ip: str) -> None:
@@ -424,8 +429,8 @@ class _SweepPrinter:
             print(f"    Checking {total} address(es) one at a time; this "
                   f"takes up to about {estimate} if most are unused.",
                   flush=True)
-        if found > self._found:
-            self._found = found
+        if found > self.found:
+            self.found = found
             print(f"    Found device: {ip}", flush=True)
         step = max(16, -(-total // 50))
         quiet_too_long = now - self._last_line >= self.QUIET_SECONDS

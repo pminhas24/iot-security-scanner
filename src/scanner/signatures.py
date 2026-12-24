@@ -33,8 +33,6 @@ VENDOR_SIGNATURES: dict[str, tuple[DeviceType, float]] = {
     "arris": (DeviceType.ROUTER, 0.7),
     "motorola": (DeviceType.ROUTER, 0.5),
     "alpha networks": (DeviceType.ROUTER, 0.7),
-    "azurewave": (DeviceType.ROUTER, 0.6),
-    "azurewave technology": (DeviceType.ROUTER, 0.6),
     "nokia": (DeviceType.ROUTER, 0.5),
     "nokia solutions": (DeviceType.ROUTER, 0.6),
     "huawei": (DeviceType.ROUTER, 0.6),
@@ -101,6 +99,8 @@ VENDOR_SIGNATURES: dict[str, tuple[DeviceType, float]] = {
     # Phones / Mobile
     "samsung": (DeviceType.PHONE, 0.5),
     "samsung electronics": (DeviceType.PHONE, 0.5),
+    "huawei device": (DeviceType.PHONE, 0.5),
+    "motorola mobility": (DeviceType.PHONE, 0.6),
     "oneplus": (DeviceType.PHONE, 0.7),
     "xiaomi": (DeviceType.PHONE, 0.5),
 

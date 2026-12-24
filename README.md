@@ -172,7 +172,7 @@ The scanner operates primarily in **active mode**, where it directly probes targ
 | Technique | Mode | Details |
 |---|---|---|
 | TCP ping sweep | Active | Stdlib `socket` connect/RST probes against a handful of common ports enumerate live hosts — no ICMP, no elevated privileges |
-| ARP table | Local | After the sweep, reads this computer's own table (`arp -a` on Windows, `/proc/net/arp` on Linux) for devices that did not answer a probe. Sends nothing itself. A MAC address listed for more than 3 addresses is ignored, because that is a router answering for others |
+| ARP table | Local | After the sweep, reads this computer's own table (`arp -a` on Windows, `/proc/net/arp` on Linux) for devices that did not answer a probe. Sends nothing itself. A MAC address listed for more than one address is ignored, because that is a router or Wi-Fi extender answering for others |
 | TCP connect scan | Active | Stdlib `socket` full TCP handshake per port; the only port-scan technique (no SYN scan) |
 | Banner-based service/version fingerprinting | Active | Runs with the vulnerability check (CLI `--vuln-check`, dashboard Quick and Full scans). Opens one extra connection per open port and reads the banner; on ports 80, 443, 8080 and 8443 it first sends a minimal `GET / HTTP/1.0` request |
 | CVE lookup | Outbound to the internet | Sends each identified product name and version to `services.nvd.nist.gov`; nothing is sent to the scanned devices |
@@ -522,7 +522,7 @@ iot-security-scanner/
 |---|---|
 | Default Credential Testing | A built-in list of 17 username/password pairs for SSH, Telnet, and HTTP Basic Auth; at most 5 are tried per service |
 | Dangerous Protocol Detection | Flags Telnet (CRITICAL), FTP (HIGH), RTSP (HIGH), HTTP (MEDIUM) |
-| Context-Aware Severity | Severity downgraded when a port is expected for the identified device type |
+| Context-Aware Severity | Severity downgraded when a port is expected for the identified device type (never when only the MAC vendor suggests that type) |
 | Banner Grabbing | HTTP `Server` headers and page titles extracted for fingerprinting |
 | UPnP Enumeration | Unicast M-SEARCH to the device and device description XML parsing, when a UPnP port is found open |
 | Service Version Detection | Product and version read from SSH, FTP and plain-HTTP banners during a vulnerability check |

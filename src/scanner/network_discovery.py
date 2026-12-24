@@ -127,10 +127,6 @@ class NetworkDiscovery:
     # sweep. A refused connection still proves the host is up.
     PING_PROBE_PORTS = [80, 443, 22, 23, 445]
 
-    # A MAC address listed for more addresses than this is a router
-    # answering on behalf of others (proxy ARP), not that many devices.
-    MAX_ADDRESSES_PER_MAC = 3
-
     def __init__(
         self,
         connect_timeout: float = 0.5,
@@ -353,11 +349,16 @@ class NetworkDiscovery:
         return [found[ip] for ip in map(str, hosts) if ip in found]
 
     def _neighbours(self) -> dict[str, str]:
-        """The ARP table, without MACs that answer for many addresses."""
+        """
+        The ARP table, without MACs listed for more than one address.
+
+        Those belong to a router or Wi-Fi extender answering for others: an
+        entry proves neither that there is a device nor who made it.
+        """
         macs = self._read_neighbours()
         uses = Counter(macs.values())
         return {ip: mac for ip, mac in macs.items()
-                if uses[mac] <= self.MAX_ADDRESSES_PER_MAC}
+                if uses[mac] == 1}
 
     @staticmethod
     def _set_mac(device: DiscoveredDevice, mac: str) -> None:

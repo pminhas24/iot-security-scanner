@@ -108,6 +108,9 @@ class DeviceFingerprint:
     model: str = ""
     firmware_version: str = ""
     classification_confidence: float = 0.0
+    # True when only the MAC vendor suggests device_type. Makers sell many
+    # kinds of device, so this is too weak to call an open port expected.
+    from_vendor_only: bool = False
 
     def to_dict(self) -> dict:
         return {

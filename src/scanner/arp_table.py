@@ -4,7 +4,8 @@ The operating system's neighbour (ARP) table, and who made each device.
 A TCP probe misses a device whose probed ports are all closed: Windows only
 reports the refusal after the probe has timed out. But trying to connect
 makes the system resolve the address to a MAC address first, and only a
-device that is really there answers that. Reading the table after a sweep
+device that is there answers that (the system may remember one that has just
+left for a short while). Reading the table after a sweep
 finds those devices without administrator rights or extra traffic (#38, D1).
 
 Reading is best effort: a table that cannot be read is an empty one, and
@@ -14,6 +15,7 @@ never stops a scan. Only devices on the same local network appear in it.
 import gzip
 import ipaddress
 import logging
+import ntpath
 import os
 import re
 import subprocess
@@ -26,6 +28,7 @@ logger = logging.getLogger(__name__)
 _PROC_NET_ARP = "/proc/net/arp"
 _ARP_TIMEOUT = 10  # seconds
 _ATF_COM = 0x2     # Linux: the address has been resolved
+_ATF_PERM = 0x4    # Linux: typed in by someone, so no proof of anything
 
 # IEEE's public list of MAC prefixes, one "PREFIX<tab>Organisation" per line.
 VENDOR_FILE = os.path.join(os.path.dirname(__file__), "mac_vendors.txt.gz")
@@ -45,7 +48,7 @@ def read_neighbours() -> dict[str, str]:
     try:
         if sys.platform == "win32":
             # Full path, so that a stray arp.exe is never run instead.
-            arp = os.path.join(
+            arp = ntpath.join(
                 os.environ.get("SystemRoot", r"C:\Windows"), "System32", "arp.exe")
             done = subprocess.run(
                 [arp, "-a"], capture_output=True, timeout=_ARP_TIMEOUT,
@@ -71,7 +74,8 @@ def parse_proc_net_arp(text: str) -> dict[str, str]:
     pairs = []
     for row in (line.split() for line in text.splitlines()):
         try:
-            if len(row) >= 4 and int(row[2], 16) & _ATF_COM:
+            flags = int(row[2], 16) if len(row) >= 4 else 0
+            if flags & _ATF_COM and not flags & _ATF_PERM:
                 pairs.append((row[0], row[3]))
         except ValueError:
             continue  # the header line
@@ -104,7 +108,7 @@ def vendor_for(mac: str) -> str:
     Name the maker of a device from its MAC address, or "".
 
     "" also covers addresses made up by software: phones and laptops use a
-    random one per network, and virtual machines have no maker.
+    random one per network, and some virtual machines invent theirs.
     """
     normal = _normalise(mac)
     if normal is None or int(normal[:2], 16) & 2:

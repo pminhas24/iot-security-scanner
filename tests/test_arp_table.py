@@ -10,6 +10,7 @@ recorded text.
 """
 
 import subprocess
+import sys
 
 import pytest
 
@@ -17,7 +18,9 @@ from scanner import arp_table
 from scanner.device_fingerprinting import DeviceFingerprinter
 from scanner.models import PortInfo, PortScanResult
 from scanner.network_discovery import DiscoveredDevice, NetworkDiscovery
+from scanner.port_scanner import PortScanner
 from scanner.tcp_probe import ProbeResult
+from scanner.vulnerability_checker import VulnerabilityChecker
 
 WINDOWS_ARP = """
 Interface: 192.168.1.20 --- 0xb
@@ -222,3 +225,72 @@ def test_registered_vendor_names_classify_the_device(vendor, device_type):
 def test_part_of_a_word_is_not_a_vendor_match(vendor):
     # A wrong type could mark a risky port as "expected" and play it down.
     assert _type_of(vendor) == "unknown"
+
+
+@pytest.mark.parametrize("vendor, ports, device_type", [
+    ("TP-LINK TECHNOLOGIES CO.,LTD.", (23, 554), "camera"),   # Tapo cameras
+    ("Huawei Device Co., Ltd.", (23,), "phone"),
+    ("Motorola Mobility LLC, a Lenovo Company", (23,), "phone"),
+    ("AzureWave Technology Inc.", (23,), "unknown"),          # Wi-Fi modules
+])
+def test_makers_of_many_things_do_not_look_like_routers(vendor, ports, device_type):
+    scan = PortScanner(probe=lambda ip, port, t: ProbeResult.OPEN).scan_device(
+        "192.168.1.2", ports=list(ports))
+    result = DeviceFingerprinter().fingerprint(
+        DiscoveredDevice(ip_address="192.168.1.2", vendor=vendor), scan)
+    assert result.device_type == device_type
+
+
+def test_a_type_guessed_from_the_vendor_alone_never_plays_a_port_down():
+    # Which company made a device does not show that a port is normal on it.
+    scan = PortScanner(probe=lambda ip, port, t: ProbeResult.OPEN).scan_device(
+        "192.168.1.2", ports=[80])
+    device = DiscoveredDevice(ip_address="192.168.1.2", vendor="NETGEAR")
+    fingerprinter = DeviceFingerprinter()
+    fingerprinter._probe_http_headers = lambda *_a, **_kw: {}
+    fingerprint = fingerprinter.fingerprint(device, scan)
+
+    found = VulnerabilityChecker()._flag_dangerous_ports(scan, fingerprint)
+
+    assert fingerprint.device_type == "router"
+    assert [v.severity.value for v in found] == ["medium"]
+    assert "router" not in found[0].details
+
+
+# --- Found in review --------------------------------------------------------
+
+def test_an_address_that_shares_its_mac_is_not_a_device_of_its_own():
+    gateway = "00:09:5B:AA:BB:CC"
+    neighbours = {"192.168.1.1": gateway, "192.168.1.5": gateway}
+
+    def probe(ip: str, port: int, timeout: float) -> ProbeResult:
+        return ProbeResult.OPEN if ip == "192.168.1.1" else ProbeResult.CLOSED
+
+    disco = _discovery(neighbours, probe)
+    assert [d.ip_address for d in disco.discover_hosts("192.168.1.0/29")] == [
+        "192.168.1.1"]
+    assert disco.scan_device("192.168.1.5", ports=[80]).state == "down"
+
+
+def test_an_entry_someone_typed_in_does_not_prove_a_device_is_on():
+    assert arp_table.parse_proc_net_arp(
+        LINUX_ARP.replace("0x1         0x2", "0x1         0x6")) == {}
+
+
+def test_every_vendor_name_can_be_printed_on_any_console():
+    names = arp_table._vendors().values()
+    assert len(names) > 50_000
+    assert [n for n in names if not n.isascii() or not n.isprintable()] == []
+
+
+def test_the_cli_explains_devices_the_sweep_did_not_announce(monkeypatch, capsys):
+    import cli
+    monkeypatch.setattr(sys, "argv", ["cli.py", "-r", "192.168.1.0/30"])
+    monkeypatch.setattr(NetworkDiscovery, "_is_host_alive", lambda self, ip: False)
+    monkeypatch.setattr(NetworkDiscovery, "_resolve_hostname", lambda self, ip: "")
+    monkeypatch.setattr(arp_table, "read_neighbours",
+                        lambda: {"192.168.1.2": "00:09:5B:AA:BB:CC"})
+    cli.main()
+    out = capsys.readouterr().out
+    assert "1 more found in this computer's ARP table" in out
+    assert "Found 1 device(s)" in out

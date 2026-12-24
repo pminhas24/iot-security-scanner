@@ -78,6 +78,7 @@ class DeviceFingerprinter:
 
         best_type = DeviceType.UNKNOWN
         best_confidence = 0.0
+        vendor_type: Optional[DeviceType] = None
         manufacturer = device.vendor or ""
         model = ""
         firmware = ""
@@ -95,6 +96,7 @@ class DeviceFingerprinter:
             result = self._match_vendor_signature(device.vendor)
             if result and result[1] > best_confidence:
                 best_type, best_confidence = result
+                vendor_type = best_type
                 logger.debug(f"  Vendor match: {best_type.value} "
                              f"(confidence={best_confidence})")
 
@@ -114,6 +116,7 @@ class DeviceFingerprinter:
                         dt = http_info["device_type"]
                         conf = http_info.get("confidence", 0.6)
                         if conf > best_confidence:
+                            vendor_type = None
                             best_type = dt
                             best_confidence = conf
                             logger.debug(f"  HTTP match: {best_type.value} "
@@ -153,16 +156,20 @@ class DeviceFingerprinter:
                         if upnp_dt != DeviceType.UNKNOWN:
                             upnp_conf = 0.85
                             if upnp_conf > best_confidence:
+                                vendor_type = None
                                 best_type = upnp_dt
                                 best_confidence = upnp_conf
                 except Exception as e:
                     logger.debug(f"  UPnP probe failed: {e}")
 
         # --- Strategy 5: Port profile heuristic ---
-        if best_type == DeviceType.UNKNOWN and port_scan:
+        # Open ports say more than the maker's name, so they win a tie.
+        if (best_type == DeviceType.UNKNOWN or vendor_type) and port_scan:
             result = self._classify_by_port_profile(port_scan)
-            if result and result[1] > best_confidence:
+            if result and (result[1] > best_confidence or
+                           vendor_type and result[1] >= best_confidence):
                 best_type, best_confidence = result
+                vendor_type = None
                 logger.debug(f"  Port profile match: {best_type.value} "
                              f"(confidence={best_confidence})")
 
@@ -177,6 +184,7 @@ class DeviceFingerprinter:
             model=model,
             firmware_version=firmware,
             classification_confidence=round(best_confidence, 2),
+            from_vendor_only=vendor_type is not None,
         )
 
         logger.info(

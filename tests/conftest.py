@@ -33,7 +33,8 @@ def no_real_network(request, monkeypatch):
         attempts.append(f"name lookup {args}")
         raise RealSocketError("a test tried a real name lookup")
 
-    for name in ("gethostbyaddr", "gethostbyname", "getaddrinfo"):
+    for name in ("gethostbyaddr", "gethostbyname", "gethostbyname_ex",
+                 "getaddrinfo"):
         monkeypatch.setattr(socket, name, refuse_lookup)
 
     if "real_arp_reader" not in request.keywords:
