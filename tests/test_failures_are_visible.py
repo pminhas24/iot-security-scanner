@@ -52,6 +52,8 @@ def network(monkeypatch):
         NetworkDiscovery, "discover_hosts",
         lambda self, *_a, **_kw: calls.append("sweep") or devices)
     monkeypatch.setattr(
+        NetworkDiscovery, "quick_scan", NetworkDiscovery.discover_hosts)
+    monkeypatch.setattr(
         NetworkDiscovery, "get_network_range", lambda self: "10.0.0.0/24")
     monkeypatch.setattr(
         PortScanner, "scan_device", lambda self, ip, ports=None: scan_of(ip, 8000))
@@ -101,8 +103,9 @@ def test_an_error_on_one_device_does_not_stop_the_cli_scan(
     for ip in (IPS[0], IPS[2]):
         assert results[ip]["risk_level"] == "low"
         assert "errors" not in results[ip]
-    if method != "fingerprint":     # the type is a detail, the others are not
-        assert results[BAD]["risk_level"] == "not_assessed"
+    assert results[BAD]["risk_level"] == "not_assessed"
+    report = results[BAD].get("vulnerability_report", {})
+    assert report.get("risk_level", "not_assessed") == "not_assessed"
 
 
 @pytest.mark.parametrize("ports", ["abc", "0", "65536", "80,x", "-1", ",", "22 80"])
@@ -519,6 +522,8 @@ def test_old_low_ratings_are_not_trusted(dashboard, path):
     old.executescript(schema)
     old.execute("INSERT INTO scans (network_range, scan_type) VALUES ('x', 'discovery')")
     old.execute("INSERT INTO devices (scan_id, ip_address) VALUES (1, ?)", (BAD,))
+    old.execute("INSERT INTO devices (scan_id, ip_address, risk_score) "
+                "VALUES (1, '10.0.0.8', 15)")
     old.execute("INSERT INTO devices (scan_id, ip_address, risk_score, risk_level) "
                 "VALUES (1, '10.0.0.9', 76, 'critical')")
     old.commit()
@@ -526,7 +531,8 @@ def test_old_low_ratings_are_not_trusted(dashboard, path):
     assert client.get(path).status_code == 200          # migrates, on any page
     levels = {d["ip_address"]: d["risk_level"]
               for d in client.get("/api/devices").get_json()["devices"]}
-    assert levels == {BAD: "not_assessed", "10.0.0.9": "critical"}
+    assert levels == {BAD: "not_assessed", "10.0.0.8": "not_assessed",
+                      "10.0.0.9": "critical"}
     assert "older version" in page_text(client, f"/device/{BAD}")
 
 
@@ -538,3 +544,39 @@ def test_a_full_cli_scan_is_not_called_discovery(
     page = page_text(client, "/")
     assert "not been checked for problems" not in page
     assert "skipped (--no-cve-lookup)" in page_text(client, f"/device/{IPS[0]}")
+
+
+def test_a_quick_dry_run_names_both_missing_checks(dashboard, network):
+    client, _ = dashboard
+    dashboard_scan(client, "quick")
+    text = page_text(client, "/")
+    assert "passwords were not tested and known CVEs were not looked up" in text
+
+
+def test_a_check_turned_off_does_not_hide_other_gaps():
+    device = {"risk_level": "medium", "vulnerabilities": [
+        {"vuln_type": "check_failed", "severity": "info", "details": "x broke"}],
+        "cve_check": "CVE check: skipped (turned off in Settings)"}
+    notes = " ".join(presentation.report([device], [])["notes"])
+    assert "turned off in Settings" in notes
+    assert "Some checks did not run on 1 device" in notes
+
+
+def test_a_silent_device_is_not_said_to_have_no_open_ports():
+    scan = PortScanner(probe=lambda *_a: ProbeResult.CLOSED).scan_device(IPS[0])
+    device = DiscoveredDevice(IPS[0], state="up")
+    report = VulnerabilityChecker().check(device, scan)
+    line = cve_check_line(
+        DeviceScanResult(device, scan, vulnerability_report=report), "on")
+    assert "did not answer" in report.password_check and "did not answer" in line
+
+
+def test_a_failed_password_check_is_listed_once(monkeypatch):
+    install(monkeypatch, http=lambda u, p: True)
+    report = check(80)
+    gaps = presentation.not_checked({
+        "password_check": report.password_check,
+        "vulnerabilities": [{"vuln_type": v.vuln_type, "severity": "info",
+                             "port": v.port, "details": v.details}
+                            for v in report.vulnerabilities]})
+    assert len(gaps) == 1

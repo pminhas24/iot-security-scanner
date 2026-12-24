@@ -47,6 +47,8 @@ def cve_check_line(result: DeviceScanResult, cve_status: str) -> str:
     if result.port_scan is None or result.vulnerability_report is None:
         return "CVE check: not run - an earlier step failed"
     open_ports = len(result.port_scan.open_ports)
+    if not result.port_scan.answered:
+        return "CVE check: not run - the device did not answer"
     if not open_ports:
         return "CVE check: no open ports, nothing to look up"
     # Ports that did not say what runs on them were not checked either.

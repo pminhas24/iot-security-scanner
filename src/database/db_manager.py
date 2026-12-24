@@ -213,8 +213,8 @@ class DatabaseManager:
         """
         Bring a database made before v0.1.1 up to date.
 
-        Its "low" with a score of 0 can mean "checked and clean" or "never
-        checked": the two were not told apart, so neither is trusted.
+        Its "low" can mean "checked" or "a check failed or never ran": the
+        two were not told apart, so neither is trusted.
         """
         have = {row[1] for row in cursor.execute("PRAGMA table_info(devices)")}
         if "cve_check" in have:
@@ -230,7 +230,7 @@ class DatabaseManager:
                 cursor.execute(
                     """UPDATE devices SET risk_level = 'not_assessed',
                        not_assessed_reason = ?
-                       WHERE risk_level = 'low' AND risk_score = 0""",
+                       WHERE risk_level = 'low'""",
                     ("this result was saved by an older version, which did "
                      "not record whether the checks ran",))
             if "password_check" not in have:

@@ -8,11 +8,17 @@ A scanned device is not trusted, so a request to it:
 """
 
 import logging
+import socket
 import threading
 from typing import Optional
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3 import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.exceptions import LocationParseError
+from urllib3.util import parse_url
 
 logger = logging.getLogger(__name__)
 
@@ -53,21 +59,21 @@ def get(
             Timeout when MAX_SECONDS pass.
     """
     outcome: list = []
-    stop = threading.Event()
+    connections = _Connections()
 
     def work() -> None:
         try:
-            outcome.append(_fetch(url, timeout, auth, headers, stop))
+            outcome.append(_fetch(url, timeout, auth, headers, connections))
         except BaseException as e:  # handed to the caller below
             outcome.append(e)
 
     # A thread, because nothing else bounds a server that sends its headers
     # one byte at a time. A daemon, so that it cannot keep the program open.
-    worker = threading.Thread(target=work, daemon=True)
+    worker = threading.Thread(target=work, name="device-http", daemon=True)
     worker.start()
     worker.join(MAX_SECONDS)
     if not outcome:
-        stop.set()
+        connections.cut()
         raise requests.exceptions.Timeout(
             f"no complete answer from {url} within {MAX_SECONDS:g} s")
     if isinstance(outcome[0], BaseException):
@@ -75,15 +81,81 @@ def get(
     return outcome[0]
 
 
+class _Connections:
+    """The open connections of one request, so that a timeout can cut them."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self.is_cut = False
+
+    def add(self, sock: socket.socket) -> None:
+        """Register a new connection; refuse it if time is already up, so
+        that nothing, least of all a login, is sent late."""
+        with self._lock:
+            if not self.is_cut:
+                self._sockets.append(sock)
+                return
+        sock.close()
+        raise OSError("the request has already timed out")
+
+    def cut(self) -> None:
+        """End every connection; a read that is waiting returns at once."""
+        with self._lock:
+            self.is_cut = True
+            for sock in self._sockets:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass  # already closed, or handed over to its TLS wrapper
+
+
+def _adapter(connections: _Connections) -> HTTPAdapter:
+    """A transport that registers each connection before anything is sent."""
+    class Http(HTTPConnection):
+        def connect(self) -> None:
+            super().connect()
+            connections.add(self.sock)
+
+    class Https(HTTPSConnection):
+        def connect(self) -> None:
+            super().connect()
+            connections.add(self.sock)
+
+    class HttpPool(HTTPConnectionPool):
+        ConnectionCls = Http
+
+    class HttpsPool(HTTPSConnectionPool):
+        ConnectionCls = Https
+
+    adapter = HTTPAdapter()
+    adapter.poolmanager.pool_classes_by_scheme = {
+        "http": HttpPool, "https": HttpsPool}
+    return adapter
+
+
 def same_host(url: str, other: str) -> bool:
-    """True if both are http(s) addresses on one host, on any port."""
-    try:
-        first, second = urlsplit(url), urlsplit(other)
-        return (second.scheme in ("http", "https")
-                and first.hostname is not None
-                and first.hostname == second.hostname)
-    except ValueError:
+    """
+    True if both are plain http(s) addresses on one host, on any port.
+
+    Uses the parser that also makes the connection: another one can read a
+    different host from the same text. An address with a user name in it is
+    refused, because requests would turn that into a login.
+    """
+    if any(c == "\\" or c.isspace() or not c.isprintable() for c in other):
         return False
+    try:
+        first, second = parse_url(url), parse_url(other)
+    except LocationParseError:
+        return False
+    return (second.scheme in ("http", "https")
+            and second.auth is None and "@" not in (second.netloc or "")
+            and first.host is not None and first.host == second.host)
+
+
+def _no_login(request: requests.PreparedRequest) -> requests.PreparedRequest:
+    """An auth handler that adds nothing."""
+    return request
 
 
 def _fetch(
@@ -91,16 +163,18 @@ def _fetch(
     timeout: float,
     auth: Optional[tuple[str, str]],
     headers: Optional[dict[str, str]],
-    stop: threading.Event,
+    connections: _Connections,
 ) -> requests.Response:
     with requests.Session() as session:
         session.trust_env = False
+        for scheme in ("http://", "https://"):
+            session.mount(scheme, _adapter(connections))
         # requests looks at redirects even when told not to follow them, and
         # fails on a malformed one.
         session.get_redirect_target = lambda _response: None
         for redirects_left in range(MAX_REDIRECTS, -1, -1):
             response = session.get(
-                url, auth=auth, headers=headers, timeout=timeout,
+                url, auth=auth or _no_login, headers=headers, timeout=timeout,
                 verify=False, allow_redirects=False, stream=True,
             )
             location = response.headers.get("Location")
@@ -111,7 +185,7 @@ def _fetch(
                 target = urljoin(url, location)
             except ValueError:
                 break
-            if stop.is_set() or not same_host(url, target):
+            if connections.is_cut or not same_host(url, target):
                 logger.debug(f"Not following {url} to {location}")
                 break
             response.close()
@@ -119,7 +193,7 @@ def _fetch(
         body = b""
         for chunk in response.iter_content(_CHUNK):
             body += chunk
-            if len(body) >= MAX_BYTES or stop.is_set():
+            if len(body) >= MAX_BYTES or connections.is_cut:
                 break
         response.close()
         # What .content and .text are made from.

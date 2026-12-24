@@ -266,7 +266,9 @@ class DeviceScanResult:
     def risk_level(self) -> str:
         """The device's rating, "not_assessed" if it was never checked."""
         report = self.vulnerability_report
-        return report.risk_level if report else NOT_ASSESSED
+        if report is None or (report.risk_level == "low" and self.errors):
+            return NOT_ASSESSED
+        return report.risk_level
 
     @property
     def not_assessed_reason(self) -> str:
@@ -297,5 +299,9 @@ class DeviceScanResult:
         if self.fingerprint:
             result["fingerprint"] = self.fingerprint.to_dict()
         if self.vulnerability_report:
-            result["vulnerability_report"] = self.vulnerability_report.to_dict()
+            result["vulnerability_report"] = {
+                **self.vulnerability_report.to_dict(),
+                "risk_level": self.risk_level,
+                "not_assessed_reason": self.not_assessed_reason,
+            }
         return result

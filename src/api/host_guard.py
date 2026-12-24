@@ -16,7 +16,7 @@ EVERY_ADDRESS = ("0.0.0.0", "::")
 
 def _split(host: str) -> tuple[str, int | None]:
     """(name, port) of a Host header value; ("", None) if it is malformed."""
-    if any(c in host for c in "/?#@\\") or host != host.strip():
+    if any(c in host for c in "/?#@\\") or any(c.isspace() for c in host):
         return "", None
     try:
         parts = urlsplit(f"//{host}")

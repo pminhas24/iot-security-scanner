@@ -34,6 +34,9 @@ NOT_CHECKED = ("cve_lookup_unavailable", "check_failed",
                "default_credentials_check",
                "default_credentials_inconclusive")
 
+PASSWORD_GAPS = ("check_failed", "default_credentials_check",
+                 "default_credentials_inconclusive")
+
 # Findings that share a cause, and so a fix, when they name the same port.
 FIX_GROUPS = {
     "insecure_protocol": "service",
@@ -288,9 +291,13 @@ def not_checked(device: dict) -> list[dict]:
     gaps = [_describe(v) for v in vulns if _kind(v) in NOT_CHECKED]
     # The two status lines cover what has no finding of its own.
     password = device.get("password_check") or ""
-    listed = any(_kind(v) == "default_credentials_check" for v in vulns)
-    if not listed and any(
-            sign in password for sign in ("skipped", "NOT tested", "stopped")):
+    listed = {v.get("port") for v in vulns if _kind(v) in PASSWORD_GAPS}
+    # A finding already explains its port, so skip a line with nothing else.
+    ports = {int(p) for p in re.findall(r" port (\d+): (?:NOT|\d+ of)", password)}
+    if "skipped" in password or "not run" in password:
+        if not listed:
+            gaps.append(_status_line(password))
+    elif ports - listed:
         gaps.append(_status_line(password))
     cve = device.get("cve_check") or ""
     if any(sign in cve for sign in ("skipped", "not run", "NOT checked")):
@@ -376,22 +383,26 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
             f"when you have time."
         )
 
-    def says(field: str, text: str) -> bool:
-        return any(text in (d.get(field) or "") for d in devices)
+    def says(name: str, text: str) -> bool:
+        return any(text in (d.get(name) or "") for d in devices)
 
-    partial = sum(1 for d in devices if not_checked(d))
-    if says("password_check", "dry run") or any(
+    if says("password_check", "dry run") or says("cve_check", "dry run") or any(
             _kind(v) == "default_credentials_check"
             for d in devices for v in d.get("vulnerabilities") or []):
         notes.append("Dry Run was on, so passwords were not tested and known "
                      "CVEs were not looked up.")
-    elif says("cve_check", "turned off in Settings"):
-        notes.append("The known-CVE check is turned off in Settings.")
-        if scan_type == "quick":
+    else:
+        # A quick scan from the command line does test passwords.
+        if says("password_check", "not part of this scan") or (
+                scan_type == "quick" and not says("password_check", ": ")):
             notes.append("This was a quick scan, so passwords were not tested.")
-    elif scan_type == "quick" and not says("password_check", "port "):
-        notes.append("This was a quick scan, so passwords were not tested.")
-    elif partial:
+        if says("cve_check", "turned off in Settings"):
+            notes.append("The known-CVE check is turned off in Settings.")
+    # Besides what was left out on purpose, and is named above.
+    partial = sum(
+        any(not gap["details"].startswith(("skipped", "Would test"))
+            for gap in not_checked(d)) for d in devices)
+    if partial:
         notes.append(f"Some checks did not run on {_plural(partial, 'device')}. "
                      f"Open a device to see which.")
 

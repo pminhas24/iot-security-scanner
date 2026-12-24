@@ -8,12 +8,16 @@ nothing is ever sent.
 
 import io
 import socket
+import threading
 import time
 
 import pytest
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection
+from urllib3.util import parse_url
 
+from login_fakes import install
 from scanner import cve_lookup, device_http
 from scanner.device_fingerprinting import DeviceFingerprinter
 from scanner.vulnerability_checker import VulnerabilityChecker
@@ -224,3 +228,116 @@ def test_urllib3_is_recent_enough():
     with open("requirements.txt", encoding="utf-8") as f:
         pins = dict(line.strip().split("==") for line in f if "==" in line)
     assert tuple(map(int, pins["urllib3"].split("."))) >= (2, 8, 0)
+
+
+# --- Found in review -----------------------------------------------------------
+
+TRICKS = [
+    "http://192.168.1.1\\@" + IP + "/x",      # urlsplit and urllib3 disagree
+    "//192.168.1.1\\@" + IP + "/x",
+    f"http://admin:guess@{IP}/x",             # would become a login
+    f"//admin@{IP}/x",
+    f"http://{IP}\t@192.168.1.1/x",
+]
+
+
+@pytest.mark.parametrize("target", TRICKS)
+@pytest.mark.parametrize("probe", [
+    lambda: DeviceFingerprinter()._probe_http_headers(IP),
+    lambda: VulnerabilityChecker(attempt_delay=0)._test_http_credentials(IP, 80),
+])
+def test_a_tricky_redirect_reaches_no_other_host_and_logs_in_nowhere(
+        wire, target, probe):
+    class Always(dict):
+        def get(self, _key: str, _default: object = None) -> object:
+            return 302, {"Location": target}, b""
+
+    wire.pages = Always()
+    probe()
+    assert wire.sent
+    for request in wire.sent:
+        assert parse_url(request.url).host == IP
+        assert "Authorization" not in request.headers
+
+
+@pytest.mark.parametrize("target", [t for t in TRICKS if t.startswith("http") and "\t" not in t])
+def test_a_tricky_upnp_location_is_ignored(monkeypatch, wire, target):
+    upnp_reply(monkeypatch, target)
+    DeviceFingerprinter()._probe_upnp(IP)
+    assert wire.sent == []
+
+
+@pytest.mark.parametrize("status", [200, 301, 302, 303, 307, 308])
+def test_a_good_login_may_be_answered_with_any_redirect(monkeypatch, status):
+    install(monkeypatch,
+            http=lambda u, p: status if (u, p) == ("admin", "admin") else 401)
+    found = VulnerabilityChecker()._test_http_credentials(IP, 80)
+    assert [v.vuln_type for v in found] == ["default_credentials"]
+
+
+class SilentSocket:
+    """Accepts anything and never answers until it is shut down."""
+
+    def __init__(self) -> None:
+        self.sent = b""
+        self.shut = threading.Event()
+
+    def makefile(self, *_a: object, **_kw: object) -> io.BufferedReader:
+        shut = self.shut
+
+        class Raw(io.RawIOBase):
+            def readable(self) -> bool:
+                return True
+
+            def readinto(self, _buffer: object) -> int:
+                shut.wait(10)
+                return 0
+
+        return io.BufferedReader(Raw())
+
+    def sendall(self, data: bytes) -> None:
+        if self.shut.is_set():
+            raise OSError("shut down")
+        self.sent += data
+
+    def settimeout(self, _seconds: float) -> None:
+        pass
+
+    def shutdown(self, _how: int) -> None:
+        self.shut.set()
+
+    def close(self) -> None:
+        self.shut.set()
+
+
+def workers() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "device-http"]
+
+
+def test_a_timeout_ends_the_connection_and_its_thread(monkeypatch):
+    sock = SilentSocket()
+    earlier = workers()     # another test may have left one sleeping
+    monkeypatch.setattr(device_http, "MAX_SECONDS", 0.2)
+    monkeypatch.setattr(HTTPConnection, "_new_conn", lambda self: sock)
+    with pytest.raises(requests.exceptions.Timeout):
+        device_http.get(f"http://{IP}/", timeout=5)
+    mine = [w for w in workers() if w not in earlier]
+    for worker in mine:
+        worker.join(2)
+    assert sock.shut.is_set() and not any(w.is_alive() for w in mine)
+
+
+def test_a_login_is_never_sent_after_its_timeout(monkeypatch):
+    sock = SilentSocket()
+
+    def slow_connect(_self: object) -> SilentSocket:
+        time.sleep(0.5)
+        return sock
+
+    monkeypatch.setattr(device_http, "MAX_SECONDS", 0.1)
+    monkeypatch.setattr(HTTPConnection, "_new_conn", slow_connect)
+    with pytest.raises(requests.exceptions.Timeout):
+        device_http.get(f"http://{IP}/", timeout=5, auth=("admin", "admin"))
+    for worker in workers():
+        worker.join(2)
+    assert sock.sent == b""
