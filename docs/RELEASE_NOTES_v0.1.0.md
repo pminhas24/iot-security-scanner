@@ -133,7 +133,7 @@ Either kind means "check this device", not proof of a problem.
 
 ### Windows SmartScreen
 
-The exe is unsigned, so the first time you run it Windows may show a blue
+The exe is unsigned, so the first time you run it Windows may show a
 **"Windows protected your PC"** window:
 
 1. Click **More info**.

@@ -150,7 +150,7 @@ a home network.
   **Expected:** a list of options beginning with
   `usage: iot-scanner.exe`. The first start takes a few seconds.
 
-- [ ] **3.4** If a blue **"Windows protected your PC"** window appears instead,
+- [ ] **3.4** If a **"Windows protected your PC"** window appears instead,
   that is SmartScreen reacting to an unsigned exe:
 
   1. Click **More info**.
