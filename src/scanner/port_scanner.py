@@ -40,6 +40,22 @@ class PortScanError(Exception):
     pass
 
 
+def parse_ports(text: str) -> list[int]:
+    """
+    Parse a comma-separated port list such as "22,80,443".
+
+    Raises:
+        ValueError: If an entry is not a port number from 1 to 65535.
+    """
+    ports = []
+    for entry in text.split(","):
+        entry = entry.strip()
+        if not (entry.isascii() and entry.isdigit() and 1 <= int(entry) <= 65535):
+            raise ValueError(f"{entry!r} is not a port number from 1 to 65535")
+        ports.append(int(entry))
+    return ports
+
+
 class PortScanner:
     """
     Scans IoT devices for open ports using stdlib TCP connects.

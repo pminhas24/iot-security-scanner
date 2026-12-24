@@ -5,13 +5,20 @@ Defines dataclasses used across all scanner modules. Each phase adds
 its own dataclass; the composite DeviceScanResult aggregates them all.
 """
 
+import logging
 import math
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
 # Re-export for backward compatibility
 from .network_discovery import DiscoveredDevice
+
+logger = logging.getLogger(__name__)
+T = TypeVar("T")
+
+# Risk level of a device that no check could say anything about.
+NOT_ASSESSED = "not_assessed"
 
 
 class Severity(Enum):
@@ -177,7 +184,10 @@ class CredentialCheck:
         found        a default password was accepted
         tested       every pair was tried and refused
         partial      some pairs were refused, then the check had to stop
-        not_tested   nothing was learned; reason says why
+        failed       tried, but there was no usable answer
+        inconclusive it does not clearly refuse a wrong password
+        not_tested   a limit was reached before any pair was tried
+        not_offered  there is no password login here to test
         dry_run      nothing was tried because this is a dry run
     """
     service: str
@@ -193,15 +203,21 @@ class VulnerabilityReport:
     """Aggregate vulnerability results for a single device."""
     ip_address: str
     risk_score: int = 0
-    risk_level: str = "low"
+    # "low" has to be earned: a device nobody checked is not a safe one.
+    risk_level: str = NOT_ASSESSED
     vulnerabilities: list[VulnerabilityDetail] = field(default_factory=list)
     credential_checks: list[CredentialCheck] = field(default_factory=list)
+    not_assessed_reason: str = ""
+    # One line saying what the default-password check did.
+    password_check: str = ""
 
     def to_dict(self) -> dict:
         return {
             "ip_address": self.ip_address,
             "risk_score": self.risk_score,
             "risk_level": self.risk_level,
+            "not_assessed_reason": self.not_assessed_reason,
+            "password_check": self.password_check,
             "vulnerabilities": [v.to_dict() for v in self.vulnerabilities],
         }
 
@@ -225,9 +241,51 @@ class DeviceScanResult:
     port_scan: Optional[PortScanResult] = None
     fingerprint: Optional[DeviceFingerprint] = None
     vulnerability_report: Optional[VulnerabilityReport] = None
+    # Steps that raised an error on this device, in words.
+    errors: list[str] = field(default_factory=list)
+
+    def attempt(self, step: str, action: Callable[[], T]) -> Optional[T]:
+        """
+        Run one step for this device. An error is recorded here instead of
+        raised, so that one odd device cannot end the scan (#40).
+        """
+        try:
+            return action()
+        except Exception as e:
+            logger.warning(f"{step} failed for {self.device.ip_address}: {e}")
+            self.errors.append(f"{step}: {e or type(e).__name__}")
+            return None
+
+    @property
+    def risk_level(self) -> str:
+        """The device's rating, "not_assessed" if it was never checked."""
+        report = self.vulnerability_report
+        return report.risk_level if report else NOT_ASSESSED
+
+    @property
+    def not_assessed_reason(self) -> str:
+        """Why there is no rating, or "" if there is one."""
+        if self.risk_level != NOT_ASSESSED:
+            return ""
+        if self.errors:
+            return f"Check failed: {'; '.join(self.errors)}"
+        report = self.vulnerability_report
+        return (report and report.not_assessed_reason
+                or "vulnerability checks were not run")
+
+    @property
+    def password_check(self) -> str:
+        """One line saying what the default-password check did."""
+        report = self.vulnerability_report
+        return report and report.password_check or "Password check: not run"
 
     def to_dict(self) -> dict:
         result = self.device.to_dict()
+        result["risk_level"] = self.risk_level
+        if self.risk_level == NOT_ASSESSED:
+            result["not_assessed_reason"] = self.not_assessed_reason
+        if self.errors:
+            result["errors"] = self.errors
         if self.port_scan:
             result["port_scan"] = self.port_scan.to_dict()
         if self.fingerprint:

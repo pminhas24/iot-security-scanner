@@ -63,7 +63,9 @@ class DatabaseManager:
         model           TEXT DEFAULT '',
         firmware_version TEXT DEFAULT '',
         risk_score      INTEGER DEFAULT 0,
-        risk_level      TEXT DEFAULT 'low',
+        risk_level      TEXT DEFAULT 'not_assessed',
+        not_assessed_reason TEXT DEFAULT '',
+        password_check  TEXT DEFAULT '',
         first_seen      TEXT DEFAULT (datetime('now')),
         last_seen       TEXT DEFAULT (datetime('now')),
         UNIQUE(scan_id, ip_address)
@@ -191,6 +193,15 @@ class DatabaseManager:
             cursor = self._conn.cursor()
             if self.db_type == "sqlite":
                 cursor.executescript(self.SQLITE_SCHEMA)
+                # Databases made before v0.1.1 lack these two columns.
+                have = {row[1] for row in
+                        cursor.execute("PRAGMA table_info(devices)")}
+                if "not_assessed_reason" not in have:
+                    cursor.execute("ALTER TABLE devices ADD COLUMN "
+                                   "not_assessed_reason TEXT DEFAULT ''")
+                if "password_check" not in have:
+                    cursor.execute("ALTER TABLE devices ADD COLUMN "
+                                   "password_check TEXT DEFAULT ''")
             else:
                 # PostgreSQL: read from schema.sql
                 schema_path = os.path.join(
@@ -551,7 +562,9 @@ class DatabaseManager:
             fp.model if fp else "",
             fp.firmware_version if fp else "",
             vr.risk_score if vr else 0,
-            vr.risk_level if vr else "low",
+            result.risk_level,
+            result.not_assessed_reason,
+            vr.password_check if vr else "",
         )
 
         if self.db_type == "sqlite":
@@ -559,8 +572,8 @@ class DatabaseManager:
                 """INSERT INTO devices (scan_id, ip_address, hostname,
                    mac_address, vendor, state, os_guess, device_type,
                    manufacturer, model, firmware_version, risk_score,
-                   risk_level)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   risk_level, not_assessed_reason, password_check)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 params,
             )
             return cursor.lastrowid
@@ -569,8 +582,9 @@ class DatabaseManager:
                 """INSERT INTO devices (scan_id, ip_address, hostname,
                    mac_address, vendor, state, os_guess, device_type,
                    manufacturer, model, firmware_version, risk_score,
-                   risk_level)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   risk_level, not_assessed_reason, password_check)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                           %s, %s)
                    RETURNING device_id""",
                 params,
             )
@@ -890,7 +904,8 @@ class DatabaseManager:
         Aggregate risk statistics for the most recent scan.
 
         Returns:
-            Dict with total_devices, critical, high, medium, low counts,
+            Dict with total_devices, critical, high, medium, low and
+            not_assessed counts,
             avg_risk_score, and most_vulnerable_device info.
         """
         if self._conn is None:
@@ -905,7 +920,7 @@ class DatabaseManager:
         if scan_id is None:
             return {
                 "total_devices": 0, "critical": 0, "high": 0,
-                "medium": 0, "low": 0, "avg_risk_score": 0,
+                "medium": 0, "low": 0, "not_assessed": 0, "avg_risk_score": 0,
                 "most_vulnerable": None,
             }
 
@@ -918,7 +933,8 @@ class DatabaseManager:
                 GROUP BY risk_level""",
             (scan_id,),
         )
-        counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+        counts = {"critical": 0, "high": 0, "medium": 0, "low": 0,
+                  "not_assessed": 0}
         for row in cursor.fetchall():
             level = row[0] if self.db_type != "sqlite" else row["risk_level"]
             count = row[1] if self.db_type != "sqlite" else row["cnt"]
@@ -956,6 +972,7 @@ class DatabaseManager:
             "high": counts["high"],
             "medium": counts["medium"],
             "low": counts["low"],
+            "not_assessed": counts["not_assessed"],
             "avg_risk_score": avg_score,
             "most_vulnerable": most_vuln,
         }

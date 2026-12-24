@@ -9,6 +9,7 @@ Which passwords are tried, and when an answer counts (#39, #42).
 """
 
 import re
+import socket
 
 import paramiko
 import pytest
@@ -162,14 +163,14 @@ def test_ssh_that_only_takes_keys_is_asked_once(monkeypatch):
     logins = install(monkeypatch, ssh=lambda u, p: error)
     report = check(22)
     assert len(logins.ssh) == 1
-    assert report.credential_checks[0].status == "not_tested"
+    assert report.credential_checks[0].status == "not_offered"
 
 
 def test_a_web_login_that_is_not_basic_auth_is_not_tried(monkeypatch):
     logins = install(monkeypatch, http_headers={"WWW-Authenticate": 'Digest realm="x"'})
     report = check(80)
     assert logins.http == []
-    assert report.credential_checks[0].status == "not_tested"
+    assert report.credential_checks[0].status == "failed"
 
 
 # --- What the report records -------------------------------------------------
@@ -225,3 +226,73 @@ def test_each_service_keeps_its_own_lockout_limit(monkeypatch, port):
     check(port, credentials=[(f"u{n}", "x") for n in range(9)],
           max_attempts=9, max_failed_logins=99)
     assert logins.total == 3
+
+
+# --- Found in review ----------------------------------------------------------
+
+@pytest.mark.parametrize("service, port, last", [
+    ("http", 80, 429), ("http", 80, 423), ("http", 80, 403), ("http", 80, 500),
+    ("telnet", 23, ConnectionResetError())])
+def test_only_a_refused_wrong_password_confirms_a_finding(
+        monkeypatch, service, port, last):
+    # A lockout page (200) for the first real pair, then no clear answer.
+    answers = iter([False, True, last])
+    install(monkeypatch, **{service: lambda u, p: next(answers)})
+    report = check(port)
+    assert found(report) == []
+    assert report.credential_checks[0].status == "inconclusive"
+
+
+@pytest.mark.parametrize("service, port", [("http", 80), ("telnet", 23)])
+def test_a_lockout_of_one_account_is_not_a_finding(monkeypatch, service, port):
+    # "admin" is locked and gets a normal-looking page whatever the password.
+    install(monkeypatch, **{service: lambda u, p: u == "admin"})
+    assert found(check(port)) == []
+
+
+def test_an_ssh_login_stands_if_the_device_then_stops_answering(monkeypatch):
+    # SSH says outright that a login worked, so there is nothing to doubt.
+    answers = iter([True, OSError("connection refused")])
+    install(monkeypatch, ssh=lambda u, p: next(answers))
+    assert len(found(check(22))) == 1
+
+
+@pytest.mark.parametrize("fakes", [
+    {"ssh": lambda u, p: OSError("timed out")},
+    {"telnet": lambda u, p: socket.timeout()},
+    {"telnet_refusal": b""},
+    {"http": lambda u, p: 500},
+])
+def test_a_login_without_an_answer_counts_as_failed(monkeypatch, fakes):
+    logins = install(monkeypatch, **fakes)
+    port = {"ssh": 22, "http": 80}.get(next(iter(fakes)), 23)
+    many = {"credentials": [(f"u{n}", "x") for n in range(9)], "max_attempts": 9}
+    check(port, max_failed_logins=99, **many)
+    assert logins.total == 3
+    logins = install(monkeypatch, **fakes)
+    check(port, lockout_threshold=99, **many)
+    assert logins.total == 3
+
+
+def test_the_dry_run_says_what_its_numbers_assume(monkeypatch):
+    install(monkeypatch)
+    text = " ".join(v.details for v in check(22, dry_run=True).vulnerabilities)
+    assert "if every login is refused" in text
+
+
+def test_the_log_shows_that_an_ssh_login_was_tried(monkeypatch, caplog):
+    # docs/SMOKE_TEST.md step 4.4 uses this line as proof the library loaded.
+    install(monkeypatch)
+    with caplog.at_level("DEBUG"):
+        check(22)
+    assert "SSH: trying" in caplog.text and "SSH: auth failed" in caplog.text
+    assert "raspberry" not in caplog.text
+
+
+def test_telnet_on_another_port_is_not_downgraded_either():
+    port = PortInfo(port=8080, service="telnet", is_dangerous=True,
+                    danger_reason="Telnet", severity=Severity.CRITICAL)
+    finding, = VulnerabilityChecker()._flag_dangerous_ports(
+        PortScanResult(IP, open_ports=[port], dangerous_ports=[port]),
+        DeviceFingerprint(ip_address=IP, device_type="router"))
+    assert finding.severity == Severity.CRITICAL

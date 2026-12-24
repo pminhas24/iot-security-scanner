@@ -90,6 +90,8 @@ def install(
             username, password = self._sent
             logins.telnet.append((username, password))
             outcome = telnet(username, password)
+            if isinstance(outcome, Exception):
+                raise outcome
             self._reply = telnet_welcome if outcome else telnet_refusal
 
         def close(self) -> None:
@@ -109,6 +111,8 @@ def install(
             return response
         logins.http.append(auth)
         outcome = http(*auth)
+        if isinstance(outcome, Exception):
+            raise outcome
         if outcome is True:
             response.status_code = 200
         elif outcome is False:

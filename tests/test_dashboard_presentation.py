@@ -225,7 +225,8 @@ def test_header_totals_are_the_same_on_the_device_page(dashboard):
     for url in ("/", "/device/10.0.0.6"):
         page = client.get(url).get_data(as_text=True)
         counts = dict(re.findall(r'id="count-(\w+)">(\d+)<', page))
-        assert counts == {"critical": "1", "high": "0", "medium": "0", "low": "2"}
+        assert counts == {"critical": "1", "high": "0", "medium": "0", "low": "2",
+                          "not_assessed": "0"}
 
 
 def test_device_page_leads_with_what_to_do(dashboard):

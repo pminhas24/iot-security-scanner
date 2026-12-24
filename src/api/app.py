@@ -113,7 +113,8 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                 devices=[],
                 risk_summary={
                     "total_devices": 0, "critical": 0, "high": 0,
-                    "medium": 0, "low": 0, "avg_risk_score": 0,
+                    "medium": 0, "low": 0, "not_assessed": 0,
+                    "avg_risk_score": 0,
                     "most_vulnerable": None,
                 },
                 scan_history=[],
@@ -293,21 +294,19 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                             scan_id,
                             f"Scanning device {i}/{total}: {device.ip_address}",
                         )
-                        try:
-                            port_result = ps.scan_device(
-                                device.ip_address, ports=custom_ports
-                            )
-                            fingerprint = fp_engine.fingerprint(device, port_result)
-                            vuln_report = vc.check(device, port_result, fingerprint)
-                            results.append(DeviceScanResult(
-                                device=device,
-                                port_scan=port_result,
-                                fingerprint=fingerprint,
-                                vulnerability_report=vuln_report,
-                            ))
-                        except Exception as e:
-                            logger.error(f"Scan error for {device.ip_address}: {e}")
-                            results.append(DeviceScanResult(device=device))
+                        r = DeviceScanResult(device=device)
+                        results.append(r)
+                        # Each step keeps what the others learned; one that
+                        # fails leaves the device "not assessed" (#41).
+                        r.port_scan = r.attempt(
+                            "port scan", lambda: ps.scan_device(
+                                device.ip_address, ports=custom_ports))
+                        r.fingerprint = r.attempt(
+                            "fingerprinting", lambda: fp_engine.fingerprint(
+                                device, r.port_scan))
+                        r.vulnerability_report = r.attempt(
+                            "vulnerability check", lambda: vc.check(
+                                device, r.port_scan, r.fingerprint))
                 else:
                     results = [DeviceScanResult(device=d) for d in devices]
 

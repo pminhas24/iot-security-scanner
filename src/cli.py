@@ -25,8 +25,8 @@ from scanner.network_discovery import (
     NetworkScanError,
     setup_logging,
 )
-from scanner.port_scanner import PortScanner, PortScanError
-from scanner.models import DeviceScanResult
+from scanner.port_scanner import PortScanner, parse_ports
+from scanner.models import NOT_ASSESSED, DeviceScanResult
 
 if TYPE_CHECKING:
     from database.db_manager import DatabaseManager
@@ -182,12 +182,18 @@ def main() -> None:
     """Main entry point for the IoT Security Scanner CLI."""
     parser = build_parser()
     args = parser.parse_args()
+    try:
+        custom_ports = parse_ports(args.ports) if args.ports else None
+    except ValueError as e:
+        parser.error(f"--ports: {e}")
+
+    # A device can send any text; showing it must not stop the program.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
 
     # Setup logging
     log_level = logging.DEBUG if args.verbose else logging.INFO
     setup_logging(level=log_level, log_file=args.log_file)
-
-    logger = logging.getLogger(__name__)
 
     # --- Phase 6: Web Dashboard (early exit) ---
     if args.web:
@@ -204,12 +210,15 @@ def main() -> None:
                       f"results and start scans.\n")
             # Never debug=True: Flask's debugger can run code sent to it.
             app.run(host=args.web_host, port=args.web_port, debug=False)
-        except ImportError:
-            print("Error: Web dashboard module not yet available (Phase 6).")
+        except ImportError as e:
+            print(f"Error: the web dashboard could not start: {e}")
+            if getattr(sys, "frozen", False):
+                print("The standalone program does not include it.")
             sys.exit(1)
         return
 
     # --- Scan Pipeline ---
+    not_saved = False
     try:
         scan_start = time.time()
 
@@ -238,29 +247,19 @@ def main() -> None:
         print(f"[+] Found {len(devices)} device(s)")
 
         # Step 2: Port Scanning (Phase 2)
-        results: list[DeviceScanResult] = []
+        results = [DeviceScanResult(device=d) for d in devices]
         if args.scan_ports and devices:
             print(f"\n[*] Scanning ports on {len(devices)} device(s)...")
             # The vulnerability check needs to know what is running on each
             # open port (product + version) to look it up in the CVE
             # database, so it switches banner fingerprinting on.
             port_scanner = PortScanner(fingerprint=args.vuln_check)
-            custom_ports = None
-            if args.ports:
-                custom_ports = [int(p.strip()) for p in args.ports.split(",")]
-
-            for i, device in enumerate(devices, 1):
-                print(f"  [{i}/{len(devices)}] Scanning {device.ip_address}...")
-                try:
-                    port_result = port_scanner.scan_device(
-                        device.ip_address, ports=custom_ports
-                    )
-                    results.append(DeviceScanResult(
-                        device=device, port_scan=port_result
-                    ))
-                except PortScanError as e:
-                    logger.warning(f"Port scan failed for {device.ip_address}: {e}")
-                    results.append(DeviceScanResult(device=device))
+            for i, r in enumerate(results, 1):
+                ip = r.device.ip_address
+                print(f"  [{i}/{len(results)}] Scanning {ip}...")
+                r.port_scan = r.attempt(
+                    "port scan",
+                    lambda: port_scanner.scan_device(ip, ports=custom_ports))
 
             total_open = sum(
                 len(r.port_scan.open_ports) for r in results if r.port_scan
@@ -270,8 +269,6 @@ def main() -> None:
             )
             print(f"[+] Port scan complete: {total_open} open ports, "
                   f"{total_dangerous} dangerous")
-        else:
-            results = [DeviceScanResult(device=d) for d in devices]
 
         # Step 3: Device Fingerprinting (Phase 3)
         if args.fingerprint and results:
@@ -281,14 +278,13 @@ def main() -> None:
                 print(f"\n[*] Fingerprinting {len(results)} device(s)...")
                 fingerprinter = DeviceFingerprinter()
                 for r in results:
-                    fp = fingerprinter.fingerprint(
-                        r.device,
-                        port_scan=r.port_scan,
-                    )
-                    r.fingerprint = fp
+                    r.fingerprint = r.attempt(
+                        "fingerprinting",
+                        lambda: fingerprinter.fingerprint(
+                            r.device, port_scan=r.port_scan))
                 print("[+] Fingerprinting complete")
-            except ImportError:
-                print("[!] Fingerprinting module not yet available (Phase 3)")
+            except ImportError as e:
+                print(f"[!] Fingerprinting could not run: {e}")
 
         # Step 4: Vulnerability Detection (Phase 4)
         if args.vuln_check and results:
@@ -311,20 +307,33 @@ def main() -> None:
                     for i, r in enumerate(results, 1):
                         print(f"  [{i}/{len(results)}] Checking "
                               f"{r.device.ip_address}...")
-                        report = vuln_checker.check(
-                            r.device,
-                            port_scan=r.port_scan,
-                            fingerprint=r.fingerprint,
-                        )
-                        r.vulnerability_report = report
+                        r.vulnerability_report = r.attempt(
+                            "vulnerability check",
+                            lambda: vuln_checker.check(
+                                r.device,
+                                port_scan=r.port_scan,
+                                fingerprint=r.fingerprint,
+                            ))
                 finally:
                     if cve_db is not None:
                         cve_db.disconnect()
                 print("[+] Vulnerability checks complete")
-            except ImportError:
-                print("[!] Vulnerability checker not yet available (Phase 4)")
+            except ImportError as e:
+                print(f"[!] Vulnerability checks could not run: {e}")
+                for r in results:
+                    r.errors.append(f"vulnerability check: {e}")
 
         scan_duration = time.time() - scan_start
+
+        # --- Output --- (before the database, which may fail; see #40)
+        _print_results(results, cve_status=_cve_status(args))
+
+        if args.output:
+            try:
+                _save_json(results, args.output, cve_status=_cve_status(args))
+            except OSError as e:
+                not_saved = True
+                print(f"[!] Could not write {args.output}: {e}")
 
         # Step 5: Database Storage (Phase 5)
         if args.save_db and results:
@@ -346,14 +355,9 @@ def main() -> None:
                         duration_sec=scan_duration,
                     )
                     print(f"[+] Results saved (scan_id: {scan_id})")
-            except ImportError:
-                print("[!] Database module not yet available (Phase 5)")
-
-        # --- Output ---
-        _print_results(results, cve_status=_cve_status(args))
-
-        if args.output:
-            _save_json(results, args.output, cve_status=_cve_status(args))
+            except Exception as e:
+                not_saved = True
+                print(f"[!] Could not save to the database: {e}")
 
         # Summary
         print(f"\n{'=' * 60}")
@@ -382,6 +386,10 @@ def main() -> None:
             if critical or high:
                 print(f"  Critical risk devices: {critical}")
                 print(f"  High risk devices: {high}")
+            unknown = sum(1 for r in results if r.risk_level == NOT_ASSESSED)
+            if unknown:
+                print(f"  NOT ASSESSED: {unknown} device(s) - this scan cannot "
+                      f"say whether they are safe")
             unchecked = sum(1 for r in results if _cve_counts(r)[2])
             if unchecked:
                 print(f"  CVE lookup unavailable: {unchecked} device(s) "
@@ -394,6 +402,9 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\n\nScan cancelled by user.")
         sys.exit(0)
+
+    if not_saved:
+        sys.exit(1)
 
 
 class _SweepPrinter:
@@ -480,13 +491,14 @@ def _open_cve_cache(
         from database.db_manager import DatabaseManager
 
         db = DatabaseManager(**_build_db_config(args))
-        db.connect()
         try:
+            db.connect()
             db.initialize_schema()
-        except Exception:
+            return CveCache(db), db
+        except Exception as e:
             db.disconnect()
-            raise
-        return CveCache(db), db
+            print(f"[!] The database cannot be used, so earlier CVE answers "
+                  f"are not reused: {e}")
     return CveCache(InMemoryCveStore()), None
 
 
@@ -529,17 +541,26 @@ def _cve_check_line(result: DeviceScanResult, cve_status: str) -> str:
     listed = f"may be affected by {matches} CVE(s)"
     if possible:
         listed += f" ({possible} lower confidence)"
+    if result.port_scan is None or result.vulnerability_report is None:
+        return "CVE check: not run - an earlier step failed"
+    open_ports = len(result.port_scan.open_ports)
+    if not open_ports:
+        return "CVE check: no open ports, nothing to look up"
+    # Ports that did not say what runs on them were not checked either.
+    unknown = open_ports - identified
+    rest = f"{unknown} open port(s) not identified, so NOT checked"
     if identified == 0:
-        return ("CVE check: no service version identified on any open port, "
-                "nothing to look up")
+        return f"CVE check: {rest}"
     checked = identified - unavailable
     if unavailable:
-        return (f"CVE check: INCOMPLETE - lookup unavailable for "
+        line = (f"CVE check: INCOMPLETE - lookup unavailable for "
                 f"{unavailable} of {identified} service(s), "
                 f"{listed} in the rest")
-    if matches:
-        return f"CVE check: {checked} service(s) checked, {listed}"
-    return f"CVE check: {checked} service(s) checked, no known CVEs found"
+    elif matches:
+        line = f"CVE check: {checked} service(s) checked, {listed}"
+    else:
+        line = f"CVE check: {checked} service(s) checked, no known CVEs found"
+    return f"{line}; {rest}" if unknown else line
 
 
 def _print_results(
@@ -580,10 +601,17 @@ def _print_results(
                 print(f"  *** {len(r.port_scan.dangerous_ports)} dangerous port(s) detected ***")
 
         # Vulnerability info
-        if r.vulnerability_report:
-            vr = r.vulnerability_report
+        vr = r.vulnerability_report
+        if r.risk_level == NOT_ASSESSED:
+            print(f"  Risk Score: NOT ASSESSED - {r.not_assessed_reason}")
+        else:
             print(f"  Risk Score: {vr.risk_score}/100 ({vr.risk_level.upper()})")
+            for error in r.errors:
+                print(f"  Check failed: {error}")
+        if cve_status != "off":
+            print(f"  {r.password_check}")
             print(f"  {_cve_check_line(r, cve_status)}")
+        if vr:
             if vr.vulnerabilities:
                 print(f"  Findings ({len(vr.vulnerabilities)}):")
                 for v in vr.vulnerabilities:
@@ -598,15 +626,16 @@ def _save_json(
     """
     Write results to a JSON file.
 
-    Each device that had a vulnerability check also gets a "cve_check"
-    string - the same line printed to the console - so a reader of the
-    file can tell "checked, nothing found" from "could not check".
+    With --vuln-check each device also gets the "cve_check" and
+    "password_check" lines printed to the console, so a reader of the file
+    can tell "checked, nothing found" from "could not check".
     """
     data = []
     for r in results:
         entry = r.to_dict()
-        if r.vulnerability_report:
+        if cve_status != "off":
             entry["cve_check"] = _cve_check_line(r, cve_status)
+            entry["password_check"] = r.password_check
         data.append(entry)
     with open(output_path, "w") as f:
         json.dump(data, f, indent=2)

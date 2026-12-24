@@ -170,7 +170,6 @@ def _mock_scan_modules(captured):
         "scanner.device_fingerprinting": MagicMock(),
         "scanner.vulnerability_checker": vc_module,
         "scanner.cve_cache": MagicMock(),
-        "scanner.models": MagicMock(),
         "database": MagicMock(),
         "database.db_manager": db_module,
     }

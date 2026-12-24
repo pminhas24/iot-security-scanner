@@ -7,7 +7,7 @@ checking including `--vuln-check`, SQLite save, JSON output).
 **Scope:** scan-only. The web dashboard (`--web`) and the PostgreSQL backend
 (`--db-type postgresql`) are intentionally excluded from the bundle — see
 "Why these are excluded" below. `--web` degrades to a
-"module not yet available" message rather than crashing.
+"the web dashboard could not start" message rather than crashing.
 
 ## Build
 

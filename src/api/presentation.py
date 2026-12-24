@@ -24,12 +24,14 @@ FINDING_LABELS = {
     "cve_possible": "Possible known vulnerability (lower confidence)",
     "cve_truncated": "More CVEs not shown",
     "cve_lookup_unavailable": "CVE check incomplete",
+    "check_failed": "Check failed",
     "default_credentials_check": "Password test not run",
     "default_credentials_inconclusive": "Password test inconclusive",
 }
 
 # Findings that record a check which did not happen, not a problem.
-NOT_CHECKED = ("cve_lookup_unavailable", "default_credentials_check",
+NOT_CHECKED = ("cve_lookup_unavailable", "check_failed",
+               "default_credentials_check",
                "default_credentials_inconclusive")
 
 # Findings that share a cause, and so a fix, when they name the same port.
@@ -290,7 +292,7 @@ def port_risk(device: dict, port: dict) -> tuple[str, str]:
     """
     The (rating, reason) to show for a port: its worst finding if it has one.
 
-    The port table rates Telnet critical everywhere, while the finding takes
+    The port table rates RTSP high everywhere, while the finding takes
     the device type into account. Showing both would contradict itself. The
     reason is "" when it is simply that the port is open.
     """
@@ -325,7 +327,8 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
                 scan.get("status") or "", "empty")
         return {"state": state, "scan": scan, "headline": [], "notes": []}
 
-    levels = [str(d.get("risk_level") or "low").lower() for d in devices]
+    levels = [str(d.get("risk_level") or "not_assessed").lower() for d in devices]
+    unknown = levels.count("not_assessed")
     urgent = sum(level in ("critical", "high") for level in levels)
     medium = levels.count("medium")
     scan_type = scan.get("scan_type") if scan else None
@@ -338,8 +341,18 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
                      "scan to check them.")
     elif urgent:
         verdict = f"{urgent} {'needs' if urgent == 1 else 'need'} attention now."
+    elif unknown == len(devices):
+        verdict = "None could be assessed."
+    elif unknown:
+        verdict = "Nothing urgent was found on the devices that were assessed."
     else:
         verdict = "Nothing needs urgent attention."
+
+    if unknown and scan_type != "discovery":
+        notes.append(f"{_plural(unknown, 'device')} "
+                     f"{'was' if unknown == 1 else 'were'} not assessed, so "
+                     f"this scan cannot say whether "
+                     f"{'it is' if unknown == 1 else 'they are'} safe.")
 
     if medium:
         notes.append(

@@ -212,7 +212,8 @@ All of these must be true:
 - [ ] At least one device lists `Open Ports`. A home router almost always shows
   `80/tcp` or `443/tcp`.
 - [ ] Each device shows a line like `Risk Score: 16/100 (LOW)`, followed by
-  `CVE check: skipped (dry run)`.
+  `Password check: skipped (dry run)` and `CVE check: skipped (dry run)`. A
+  device that could not be checked shows `Risk Score: NOT ASSESSED` and why.
 - [ ] A device with port 22, 23, 80, 8080 or 8443 open shows a line containing
   `[DRY RUN] Would test`.
 - [ ] The output ends with a box containing `Scan completed in` and
@@ -294,7 +295,9 @@ These **are failures**:
 
   **Fail — any one of these:**
 
-  - The line `[!] Vulnerability checker not yet available (Phase 4)`.
+  - A line starting `[!] Vulnerability checks could not run`, or
+    `Risk Score: NOT ASSESSED` with `SSH password check on port 22 could not
+    run`.
   - `No module named ...` or `DLL load failed` anywhere in the output.
   - The program stops with a `Traceback` and never prints
     `[+] Vulnerability checks complete`.
@@ -353,7 +356,7 @@ These **are failures**:
   |---|---|---|
   | `CVE check: INCOMPLETE - lookup unavailable ...` and a line starting `[INFO] cve_lookup_unavailable` | The exe identified the service but could not get an answer from NVD. The reason is in the brackets on that line: `could not reach NVD` or `NVD request timed out` (no internet, or a firewall), `NVD rate limit reached` (wait a minute and retry), or `NVD returned ...` (a problem at NVD's end). A fuller reason is in a log line earlier in the output that contains `NVD query failed`. | **Not a pass.** Fix the connection and repeat. If it still fails with a working internet connection, record it as a failure with the exact reason and the `NVD query failed` log line; if that log line mentions a certificate or SSL, it is a build problem. |
   | `CVE check: 1 service(s) checked, no known CVEs found` | The lookup worked but returned nothing for a version NVD is known to list. | **Failure.** Record the full output. |
-  | `CVE check: no service version identified ...` and no `Apache 2.4.49` under `Open Ports` | The exe did not read the helper's banner. Check the helper window is still running and shows `connection N answered`. | Repeat; a failure if the helper is running. |
+  | `CVE check: 1 open port(s) not identified, so NOT checked` and no `Apache 2.4.49` under `Open Ports` | The exe did not read the helper's banner. Check the helper window is still running and shows `connection N answered`. | Repeat; a failure if the helper is running. |
   | `Open Ports` is missing entirely | The helper is not running, or another program is using port 8022. | Restart the helper and repeat. |
 
   This is the difference to remember when reading any scan: **"no known CVEs
@@ -397,7 +400,7 @@ These **are failures**:
 
 - [ ] **4.8** (Optional) Confirm the dashboard is correctly absent:
   `.\iot-scanner.exe --web` should print
-  `Error: Web dashboard module not yet available` and return to the prompt.
+  `Error: the web dashboard could not start: ...` and return to the prompt.
 
 ---
 

@@ -92,6 +92,9 @@ Scores are capped at 100. The final score maps to a risk level:
 | 50 – 69 | High |
 | 30 – 49 | Medium |
 | 0 – 29 | Low |
+| (none) | **Not assessed** |
+
+**Not assessed** (`not_assessed` in JSON and the API) means the scan cannot say whether the device is safe, and it is never shown as Low. It is used when the device did not answer, when only discovery or a port scan was run, when a check broke off with an error, and when the device has a login service but no password test gave an answer. The reason is shown next to it. A problem that *was* found keeps its rating. A web page without an HTTP Basic login, and an SSH server that only takes keys, do not count as failed tests; nor do the checks that Dry Run or a Quick scan leaves out on purpose.
 
 **Context-aware severity:** Severity is not applied uniformly. If a port is expected for the identified device type (e.g., port 554/RTSP on a camera, port 80/HTTP on a router), the severity is downgraded — preventing false inflation of risk scores for properly configured devices. Unexpected dangerous ports on the same device type receive full severity weight.
 
@@ -105,8 +108,10 @@ A device that locks after a few wrong passwords must not be locked by a scan, so
 
 - At most **3 failed logins per device**, counted across SSH, Telnet and web logins, with 2 seconds between attempts.
 - The pairs are `admin/admin`, `root/root` and `pi/raspberry`, in that order. Services are tested in the order SSH, Telnet, HTTP.
-- On Telnet and HTTP a **made-up login** goes first and counts as one of the 3. A service that accepts it would accept anything, so it is reported as inconclusive and not as a default password. That leaves room for the first two pairs. After any accepted pair another made-up login confirms it.
+- On Telnet and HTTP a **made-up login** goes first and counts as one of the 3. A service that accepts it would accept anything, so it is reported as inconclusive and not as a default password. That leaves room for the first two pairs. After any accepted pair, the same user name is sent with a random password, and the pair is reported only if that is refused.
 - SSH that only takes keys, and a web server that answers 403, 423 (locked) or 429 (too many requests), are left alone at once.
+
+Each device gets a `Password check:` line on the console, in the JSON output (`password_check`) and on its dashboard page. It names every login service and says whether the pairs were refused, or why the service was not tested.
 
 So a device with SSH open usually has only SSH tested: its three failed logins use up the limit. `--dry-run` shows how many pairs each service would get.
 
@@ -148,7 +153,7 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 | `N service(s) checked, may be affected by M CVE(s)` | The lookup ran. The CVEs are listed as `cve_match` or `cve_possible` findings. `(K lower confidence)` is added when some are `cve_possible`. |
 | `N service(s) checked, no known CVEs found` | The lookup ran and NVD listed nothing for those versions. It does **not** prove the device is safe (see [Limits](#limits)). |
 | `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request, or NVD has no record of that exact version (`NVD does not list ...`), or the software did not say which version it is. Those services were **not** checked. Scan again later if NVD was the problem; the other two will stay unchecked. |
-| `no service version identified on any open port, nothing to look up` | The lookup had nothing to work with. The device was **not** checked against CVEs. |
+| `N open port(s) not identified, so NOT checked` | Those ports did not say what software runs on them, so there was nothing to look up. This can stand alone or follow one of the lines above. |
 | `skipped (dry run)` / `skipped (--no-cve-lookup)` | You turned it off for this run. |
 | `not run - no port scan (add -p)` | `--vuln-check` was used without `-p`. |
 
@@ -408,6 +413,7 @@ tailwindcss -i src/frontend/styles/app.css -o src/frontend/static/app.css --mini
   "mac_address": "",
   "vendor": "",
   "state": "up",
+  "risk_level": "medium",
   "port_scan": {
     "open_ports": [
       { "port": 80, "service": "http", "product": "nginx", "version": "1.18.0", "cpe": "cpe:2.3:a:f5:nginx:1.18.0:*:*:*:*:*:*:*", "distro": "", "is_dangerous": true, "severity": "medium" },
@@ -446,7 +452,8 @@ tailwindcss -i src/frontend/styles/app.css -o src/frontend/static/app.css --mini
       }
     ]
   },
-  "cve_check": "CVE check: 1 service(s) checked, may be affected by 5 CVE(s)"
+  "cve_check": "CVE check: 1 service(s) checked, may be affected by 5 CVE(s); 1 open port(s) not identified, so NOT checked",
+  "password_check": "Password check: HTTP port 80: nothing to test (no page asks for an HTTP Basic login; login forms on web pages are not tested)"
 }
 ```
 
