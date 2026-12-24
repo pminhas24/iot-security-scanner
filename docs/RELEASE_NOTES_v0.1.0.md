@@ -184,9 +184,10 @@ again.
   unsigned programs packaged this way.
 - **No MAC address or vendor data.** Devices are found with a TCP sweep, not ARP,
   so the `MAC` and `Vendor` fields are always empty.
-- **Quiet devices can be missed.** A device is only found if it answers on one of
-  ports 80, 443, 22, 23 or 445. A device with all of those filtered will not
-  appear.
+- **Devices can be missed on Windows.** A device is only found reliably if one of ports 80, 443, 22, 23 or 445 is open on it. Devices with all of those closed or filtered may not appear.
+- **The default-password check is narrow.** To avoid locking accounts it stops after 3 failed logins, so in practice it tries only `admin/admin`, `admin/password` and `admin/1234`. Other defaults, such as `pi/raspberry`, are not checked.
+- **A Telnet default-password finding can be wrong.** Some devices answer a failed login in a way the scanner reads as success. Confirm it by logging in yourself.
+- **One unusual device can stop the whole scan** before results are saved. If that happens, scan devices one at a time with `-t`.
 - **No web dashboard in the exe** (see above).
 - **The known-vulnerability check is partial.** It only covers software that
   announces its name and version: SSH, FTP and plain-HTTP web servers. Anything
