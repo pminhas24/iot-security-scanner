@@ -130,7 +130,7 @@ def test_cache_miss_calls_lookup_and_writes_back():
     assert calls == [("lighttpd", "1.4.55", None)]
     assert len(results) == 1
     assert len(db.upserts) == 1
-    assert db.upserts[0]["cache_key"] == "v2:kw:lighttpd|1.4.55"
+    assert db.upserts[0]["cache_key"] == "v3:kw:lighttpd|1.4.55"
 
 
 def test_expired_cache_triggers_relookup():
@@ -227,13 +227,13 @@ def test_failed_lookup_is_retried_on_the_next_call(db):
 
     with pytest.raises(LookupFailed):
         cache.get_or_lookup("lighttpd", "1.4.55", None)
-    assert db.get_cached_cves("v2:kw:lighttpd|1.4.55") is None
+    assert db.get_cached_cves("v3:kw:lighttpd|1.4.55") is None
 
     results = cache.get_or_lookup("lighttpd", "1.4.55", None)
 
     assert len(calls) == 2  # the failure did not satisfy the second call
     assert results[0].details.startswith("CVE-RETRY")
-    assert db.get_cached_cves("v2:kw:lighttpd|1.4.55") is not None
+    assert db.get_cached_cves("v3:kw:lighttpd|1.4.55") is not None
 
 
 def test_get_cached_returns_fresh_hit_without_calling_lookup():

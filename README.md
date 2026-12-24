@@ -120,7 +120,9 @@ It is always skipped in a dry run, and the dashboard starts with **Dry Run on**.
 **How the lookup works**
 
 - For software the scanner knows how to name in NVD's catalogue (OpenSSH, Dropbear, Apache httpd, nginx, lighttpd, vsftpd, ProFTPD and about a dozen other embedded web, SSH and FTP servers), it asks NVD which CVEs apply to that exact product and version (a CPE name such as `cpe:2.3:a:openbsd:openssh:8.9:p1`). NVD applies its own version *ranges* ("everything before 9.6"), which is how most CVEs are recorded.
-- For any other product (or a version it cannot translate, or one NVD has no CPE entry for) it falls back to a keyword search (`<product> <version>`) and keeps only CVEs that list that exact version. These results are labelled lower confidence.
+- For any other product (or a version it cannot translate, or one NVD has no CPE entry for) it falls back to a keyword search (`<product> <version>`) and keeps only CVEs that list that exact version. These results are labelled lower confidence. If nothing is left, the service is reported as **not checked**, because this search misses CVEs recorded as version ranges.
+- Software that gives its name but no version (`SSH-2.0-dropbear`, `Server: nginx`) is reported as not checked. Nothing is sent to NVD for it.
+- Microsoft's OpenSSH for Windows (`OpenSSH_for_Windows_10.4`) is looked up as OpenSSH of the same version. Microsoft numbers its own builds, so its matches are lower confidence.
 - At most 5 CVEs are reported per port, version matches first, then CRITICAL before HIGH and highest CVSS score first; a `+N more` note says how many more NVD lists. Severity comes from the CVSS score. CVEs together add at most 30 points to a device's risk score, of which lower-confidence findings add at most 15.
 - Requests are spaced to respect NVD's limits: about one every 6 seconds, or one every 0.6 seconds with a free [NVD API key](https://nvd.nist.gov/developers/request-an-api-key) set in the `NVD_API_KEY` environment variable.
 - Answers are cached for 7 days so the same service is not looked up twice. The dashboard, and the CLI with `--save-db`, keep the cache in the scan database; otherwise the CLI keeps it only for that run.
@@ -133,7 +135,7 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 |---|---|
 | `N service(s) checked, may be affected by M CVE(s)` | The lookup ran. The CVEs are listed as `cve_match` or `cve_possible` findings. `(K lower confidence)` is added when some are `cve_possible`. |
 | `N service(s) checked, no known CVEs found` | The lookup ran and NVD listed nothing for those versions. It does **not** prove the device is safe (see [Limits](#limits)). |
-| `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request, or NVD has no record of that exact version (`NVD does not list ...`). Those services were **not** checked. Scan again later; a version NVD does not list will stay unchecked. |
+| `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request, or NVD has no record of that exact version (`NVD does not list ...`), or the software did not say which version it is. Those services were **not** checked. Scan again later if NVD was the problem; the other two will stay unchecked. |
 | `no service version identified on any open port, nothing to look up` | The lookup had nothing to work with. The device was **not** checked against CVEs. |
 | `skipped (dry run)` / `skipped (--no-cve-lookup)` | You turned it off for this run. |
 | `not run - no port scan (add -p)` | `--vuln-check` was used without `-p`. |
@@ -144,9 +146,10 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 |---|---|---|
 | `cve_match` | `may be affected (based on version)` | NVD's version rules for this product cover the version seen. A CRITICAL one rates the device at least High. |
 | `cve_possible` | `may be affected - <distro> may have backported fixes (based on version)` | The banner shows a distribution build (Ubuntu, Debian, Raspbian, Red Hat and similar; shown as `(Ubuntu build)` next to the port). Distributions fix vulnerabilities without changing the version number, so the device may already be patched. |
-| `cve_possible` | `may be affected (lower confidence: ...)` | Either NVD lists the CVE against every version of the product with no bounds, or the match came from the keyword fallback. |
+| `cve_possible` | `may be affected - Microsoft's version numbers differ from upstream OpenSSH's (based on version)` | The device runs OpenSSH for Windows. |
+| `cve_possible` | `may be affected (lower confidence: ...)` | NVD lists the CVE against every version of the product with no bounds, or only for another platform (a Linux-only CVE on a Windows build), or the match came from the keyword fallback. |
 
-`cve_possible` findings add at most 15 points and never trigger the "at least High" rule, so a patched Ubuntu machine is not rated High on its version number alone. A CRITICAL match on a distribution build does rate the device at least Medium, because an old, unmaintained Debian or Raspbian device shows the same kind of banner. Check such a device's update status by hand.
+`cve_possible` findings add at most 15 points and never trigger the "at least High" rule, so a patched Ubuntu machine is not rated High on its version number alone. A CRITICAL match on a distribution build or on OpenSSH for Windows does rate the device at least Medium (unless the CVE is for another platform), because an old, unmaintained Debian or Raspbian device shows the same kind of banner. Check such a device's update status by hand.
 
 A failed lookup also appears as a `cve_lookup_unavailable` finding naming the service, the port and the reason, and the summary at the end of the scan counts the affected devices. It adds nothing to the risk score, so do not read a low score on such a device as a pass. In the dashboard, the device list shows **CVE check incomplete** for the device and the device page lists the finding under **Not checked**.
 
@@ -154,7 +157,7 @@ A failed lookup is never cached, so the next scan asks again. After 3 failed loo
 
 ### Limits
 
-- **"No known CVEs found" does not mean the device is safe.** It means NVD lists nothing for the versions the scanner could read. Software the scanner cannot name in NVD's catalogue is only matched by exact version string, and services that hide their version are not checked at all.
+- **"No known CVEs found" does not mean the device is safe.** It means NVD lists nothing for the versions the scanner could read. Services that hide their version are not checked at all.
 - **A match is a version comparison, not a test.** The scanner never tries to exploit anything. A device can match a CVE and not be affected (patched by its distribution, or the affected feature is switched off). Treat every match as "check this device".
 - **Distribution builds are only recognised when the banner says so.** Ubuntu and Debian SSH banners and stock web server headers (`Apache/2.4.52 (Ubuntu)`) do; a server configured to hide that detail does not, so a patched distribution build can be reported as an ordinary `cve_match`.
 - **Old software produces long lists.** Checked against the live database on 2026-11-12: Apache 2.4.49 returned 88 CVEs (2 before range matching), OpenSSH 7.4 45 (0), OpenSSH 8.9p1 36 (0), nginx 1.18.0 6 (0), vsFTPd 2.3.4 3 (1), lighttpd 1.4.35 3 (0). Only the 5 most relevant per port are shown.

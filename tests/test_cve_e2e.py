@@ -170,7 +170,7 @@ def test_nvd_timeout_shows_unavailable_then_real_match_on_retry(
 
     types_found = [v.vuln_type for v in first.vulnerabilities]
     assert types_found == ["cve_lookup_unavailable"]
-    assert db.get_cached_cves("v2:cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*") is None
+    assert db.get_cached_cves("v3:cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*") is None
 
     # --- Scan 2: NVD is back -------------------------------------------
     cve_lookup._last_request_time = 0.0

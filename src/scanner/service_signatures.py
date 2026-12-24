@@ -10,6 +10,13 @@ tcp_probe.read_banner for that).
 
 import re
 
+# Microsoft's port announces "OpenSSH_for_Windows_10.4". It is kept apart from
+# upstream OpenSSH because its version numbers are Microsoft's own (#34).
+_WINDOWS_SSH_RE = re.compile(
+    r"SSH-[\d.]+-OpenSSH_for_Windows(?:_(?P<version>[\w.\-]+))?"
+)
+WINDOWS_OPENSSH = "OpenSSH for Windows"
+
 _SSH_RE = re.compile(
     r"SSH-[\d.]+-(?P<product>[A-Za-z][\w.]*?)_(?P<version>[\w.\-]+)"
 )
@@ -25,6 +32,15 @@ _HTTP_SERVER_RE = re.compile(
 
 _PATTERNS = (_SSH_RE, _FTP_RE, _HTTP_SERVER_RE)
 
+# Software that names itself but gives no version ("SSH-2.0-dropbear",
+# "Server: nginx"). Without a version it cannot be checked against CVEs, but
+# knowing it is there lets the scan say so instead of staying silent.
+_NAME_ONLY_PATTERNS = (
+    re.compile(r"SSH-[\d.]+-(?P<product>[A-Za-z][A-Za-z.]*)"),
+    re.compile(r"^Server:[ \t]*(?P<product>[A-Za-z][\w\-]*)",
+               re.IGNORECASE | re.MULTILINE),
+)
+
 
 def identify_service(port: int, banner: bytes) -> tuple[str, str] | None:
     """
@@ -36,14 +52,24 @@ def identify_service(port: int, banner: bytes) -> tuple[str, str] | None:
         banner: Raw bytes as read by tcp_probe.read_banner.
 
     Returns:
-        (product, version) on a recognized pattern, else None. Never raises
-        — decoding is defensive against malformed bytes.
+        (product, version) on a recognized pattern, else None. version is
+        "" when the software gives its name only. Never raises — decoding
+        is defensive against malformed bytes.
     """
     text = banner.decode("utf-8", errors="replace")
+    match = _WINDOWS_SSH_RE.search(text)
+    if match:
+        return WINDOWS_OPENSSH, match.group("version") or ""
     for pattern in _PATTERNS:
         match = pattern.search(text)
         if match:
             return match.group("product"), match.group("version")
+    # Headers only: a page body may contain any text.
+    head = re.split(r"\r?\n\r?\n", text, maxsplit=1)[0]
+    for pattern in _NAME_ONLY_PATTERNS:
+        match = pattern.search(head)
+        if match:
+            return match.group("product"), ""
     return None
 
 

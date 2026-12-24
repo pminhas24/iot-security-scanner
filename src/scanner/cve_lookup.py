@@ -18,9 +18,10 @@ Matching strategy
   <version>``, keeping only CVEs whose configurations name that exact
   version. Without a version we cannot filter, so nothing is queried.
 - If NVD rejects a CPE name outright (HTTP 404), that service falls back
-  to the keyword search. If that finds nothing either, the lookup raises
-  CveNotListedError: the service is reported as not checked, never as
-  clean, because an empty exact-version search proves nothing.
+  to the keyword search.
+- A keyword search that finds nothing raises CveNotListedError: the
+  service is reported as not checked, never as clean, because an empty
+  exact-version search proves nothing (#43).
 
 Confidence
 ----------
@@ -39,7 +40,9 @@ worded "may be affected", never "vulnerable". Two grades:
 
 VulnerabilityChecker further downgrades ``cve_match`` to ``cve_possible``
 when the banner shows a distribution build that may carry backported
-fixes.
+fixes, or a Windows build. A finding's ``platform`` is set when NVD limits
+the CVE to one platform, so a Linux-only CVE does not count against a
+Windows service (#50).
 
 Rate limiting respects NVD's published limits: 5 requests / 30s without
 an API key (~6s spacing) and 50 / 30s with one (~0.6s spacing). Set the
@@ -56,6 +59,7 @@ as a "CVE lookup unavailable" finding so the scan carries on.
 
 import logging
 import os
+import re
 import time
 from typing import Optional
 
@@ -103,6 +107,10 @@ LABEL_KEYWORD = (
     "may be affected (lower confidence: matched on product name and "
     "version text only)"
 )
+
+# C libraries that exist only on Linux: a CVE described in terms of one of
+# them cannot apply to a Windows build.
+_LINUX_ONLY_TEXT_RE = re.compile(r"\b(?:musl|glibc)\b", re.IGNORECASE)
 
 # cpeMatch keys that bound a version range.
 _VERSION_BOUND_KEYS = (
@@ -153,7 +161,7 @@ def lookup_cves(
         product: Product name from the banner (e.g., "OpenSSH").
         version: Version string from the banner (e.g., "8.9p1").
         cpe: CPE name built by cpe_map.build_cpe, or None when the
-            product is not mapped.
+            product is not mapped or its version could not be parsed.
 
     Returns:
         List of VulnerabilityDetail with vuln_type "cve_match" or
@@ -163,6 +171,8 @@ def lookup_cves(
     Raises:
         CveLookupError: If NVD could not be queried or its answer could
             not be read. Never swallowed into an empty list.
+        CveNotListedError: If only a keyword search was possible and it
+            found nothing.
     """
     if cpe:
         try:
@@ -174,16 +184,6 @@ def lookup_cves(
                 f"NVD rejected CPE name {cpe}; falling back to a keyword "
                 f"search for {product} {version}"
             )
-            found = _lookup_by_keyword(product, version)
-            if not found:
-                # An empty exact-version keyword answer is not evidence
-                # of anything; do not let it be cached or read as clean.
-                raise CveNotListedError(
-                    f"NVD does not list {product} {version}, so it could "
-                    f"not be checked",
-                    404,
-                ) from e
-            return found
     return _lookup_by_keyword(product, version)
 
 
@@ -202,6 +202,8 @@ def _lookup_by_cpe(cpe: str) -> list[VulnerabilityDetail]:
             results.append(
                 _to_vuln_detail(cve, CVE_POSSIBLE, LABEL_ALL_VERSIONS)
             )
+        if vendor_product:
+            results[-1].platform = _only_platform(cve, *vendor_product)
     return results
 
 
@@ -212,11 +214,19 @@ def _lookup_by_keyword(product: str, version: str) -> list[VulnerabilityDetail]:
         return []
     params = {"keywordSearch": f"{product} {version}".strip()}
 
-    return [
+    found = [
         _to_vuln_detail(cve, CVE_POSSIBLE, LABEL_KEYWORD)
         for cve in _cve_items(_query_nvd(params), params)
         if _version_in_configurations(cve, version)
     ]
+    if not found:
+        # An empty exact-version keyword answer is not evidence of
+        # anything; do not let it be cached or read as clean.
+        raise CveNotListedError(
+            f"NVD does not list {product} {version}, so it could "
+            f"not be checked"
+        )
+    return found
 
 
 def _cve_items(data: dict, params: dict) -> list[dict]:
@@ -414,6 +424,97 @@ def _has_version_bound(cve: dict, vendor: str, product: str) -> bool:
         if any(entry.get(key) for key in _VERSION_BOUND_KEYS):
             return True
     return False
+
+
+def _only_platform(cve: dict, vendor: str, product: str) -> str:
+    """
+    The one platform a CVE is limited to for our product, or "".
+
+    NVD records "OpenSSH before 9.8, on Linux" either as an AND of our
+    product and an operating system, or in the CPE's target_sw field. The
+    CVE is only limited if every entry for our product is. Anything not
+    understood counts as not limited, so a CVE is never played down by
+    mistake.
+    """
+    if _LINUX_ONLY_TEXT_RE.search(_english_description(cve)):
+        return "Linux"
+
+    limits: list[str] = []
+    configurations = cve.get("configurations", [])
+    for config in configurations if isinstance(configurations, list) else []:
+        nodes = _cpe_nodes(config)
+        config_is_and = config.get("operator") == "AND" if nodes else False
+        for node, entries in nodes:
+            ours = [e for e in entries if _is_product(e, vendor, product)
+                    and e.get("vulnerable") is not False]
+            if not ours:
+                continue
+            required: list[list[dict]] = []
+            if config_is_and:
+                required += [other for n, other in nodes if n is not node]
+            if node.get("operator") == "AND":
+                required += [[e] for e in entries if e not in ours]
+            required_names = (_other_platform(group) for group in required)
+            node_limit = next(filter(None, required_names), "")
+            limits += [node_limit or _target_platform(e) for e in ours]
+
+    if not limits or not all(limits):
+        return ""
+    return "Linux" if "Linux" in limits else limits[0]
+
+
+def _cpe_nodes(config: object) -> list[tuple[dict, list[dict]]]:
+    """(node, its cpeMatch entries) pairs of one configuration."""
+    nodes = config.get("nodes", []) if isinstance(config, dict) else []
+    if not isinstance(nodes, list):
+        return []
+    return [(n, _cpe_matches({"configurations": [{"nodes": [n]}]}))
+            for n in nodes if isinstance(n, dict)]
+
+
+def _cpe_fields(entry: dict) -> list[str]:
+    """The 13 fields of an entry's CPE name, or [] if it is malformed."""
+    criteria = entry.get("criteria", "")
+    # A colon inside a field is escaped as "\:".
+    fields = (re.split(r"(?<!\\):", criteria)
+              if isinstance(criteria, str) else [])
+    return fields if len(fields) == 13 else []
+
+
+def _is_product(entry: dict, vendor: str, product: str) -> bool:
+    return _cpe_fields(entry)[3:5] == [vendor, product]
+
+
+def _target_platform(entry: dict) -> str:
+    """Platform named in a CPE's target_sw field, unless it is Windows."""
+    fields = _cpe_fields(entry)
+    target = fields[10].lower() if fields else ""
+    if target in ("", "*", "-") or "windows" in target:
+        return ""
+    return "Linux" if "linux" in target else target
+
+
+def _other_platform(entries: list[dict]) -> str:
+    """
+    Name the platform a set of alternatives requires, or "" if one of them
+    is Windows or is not a platform at all.
+    """
+    names: list[str] = []
+    for entry in entries:
+        fields = _cpe_fields(entry)
+        if not fields:
+            return ""
+        part, vendor, product = fields[2:5]
+        if (vendor, product) == ("musl-libc", "musl") or product == "glibc":
+            names.append("Linux")
+        elif part != "o" or "windows" in product:
+            return ""
+        else:
+            names.append("Linux" if "linux" in vendor + product
+                         else product.replace("_", " "))
+    if not names:
+        return ""
+    return "Linux" if "Linux" in names else names[0]
 
 
 def _version_in_configurations(cve: dict, version: str) -> bool:

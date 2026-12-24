@@ -487,15 +487,15 @@ def _open_cve_cache(
 
 def _cve_counts(result: DeviceScanResult) -> tuple[int, int, int, int]:
     """
-    Count, for one device: (services that could be looked up, CVE findings
-    of either confidence, services whose lookup did not complete, how many
+    Count, for one device: (services that named themselves, CVE findings
+    of either confidence, services that could not be checked, how many
     of the CVE findings are lower confidence).
     """
     identified = 0
     if result.port_scan:
         identified = sum(
             1 for p in result.port_scan.open_ports
-            if p.cpe or (p.product and p.version)
+            if p.cpe or p.product
         )
     matches = unavailable = possible = 0
     if result.vulnerability_report:

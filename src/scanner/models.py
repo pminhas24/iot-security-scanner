@@ -145,9 +145,11 @@ class VulnerabilityDetail:
     port: Optional[int] = None
     # CVSS base score for CVE findings (used to order them), else None.
     cvss_score: Optional[float] = None
+    # The only platform a CVE applies to ("Linux"), or "" if not limited.
+    platform: str = ""
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "type": self.vuln_type,
             "severity": self.severity.value,
             "details": self.details,
@@ -155,6 +157,9 @@ class VulnerabilityDetail:
             "port": self.port,
             "cvss_score": self.cvss_score,
         }
+        if self.platform:
+            data["platform"] = self.platform
+        return data
 
 
 @dataclass

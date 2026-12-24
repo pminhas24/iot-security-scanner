@@ -290,7 +290,9 @@ def test_keyword_fallback_matches_the_whole_version_not_a_prefix(monkeypatch):
              cpe_criteria="cpe:2.3:a:vendor:thing:2.4.49:*:*:*:*:*:*:*")
     ))
 
-    assert cve_lookup.lookup_cves("thing", "2.4.4", None) == []
+    # Nothing left after the filter means "not checked", never clean (#43).
+    with pytest.raises(cve_lookup.CveNotListedError):
+        cve_lookup.lookup_cves("thing", "2.4.4", None)
 
 
 def test_keyword_fallback_filters_out_non_matching_version(monkeypatch):
