@@ -18,6 +18,7 @@ from typing import Optional
 
 import requests
 
+from . import device_http
 from .models import DeviceFingerprint, DeviceType, PortScanResult
 from .network_discovery import DiscoveredDevice
 from .signatures import (
@@ -306,11 +307,9 @@ class DeviceFingerprinter:
         url = f"http://{ip_address}:{port}/"
 
         try:
-            response = requests.get(
+            response = device_http.get(
                 url,
                 timeout=timeout,
-                allow_redirects=True,
-                verify=False,
                 headers={"User-Agent": "IoT-Scanner/1.0"},
             )
 
@@ -387,13 +386,13 @@ class DeviceFingerprinter:
         )
 
         try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.settimeout(timeout)
-            sock.sendto(msearch.encode(), (ip_address, 1900))
-
-            data, _ = sock.recvfrom(4096)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.settimeout(timeout)
+                sock.sendto(msearch.encode(), (ip_address, 1900))
+                data, sender = sock.recvfrom(4096)
+            if sender[0] != ip_address:
+                return info  # someone else answered for this device
             response_text = data.decode("utf-8", errors="replace")
-            sock.close()
 
             # Extract LOCATION header
             location_match = re.search(
@@ -405,7 +404,10 @@ class DeviceFingerprinter:
             location_url = location_match.group(1)
 
             # Step 2: Fetch and parse device description XML
-            desc_response = requests.get(location_url, timeout=timeout)
+            if not device_http.same_host(f"http://{ip_address}", location_url):
+                logger.debug(f"UPnP: {ip_address} points to another host")
+                return info
+            desc_response = device_http.get(location_url, timeout=timeout)
             if desc_response.status_code != 200:
                 return info
 

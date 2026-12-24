@@ -5,6 +5,7 @@ Nothing here opens a connection. Each fake records every login it is sent,
 in order, so a test can count them.
 """
 
+import io
 import socket
 from typing import Callable, Optional
 
@@ -102,7 +103,7 @@ def install(
         logins.connections += 1
         response = requests.Response()
         response.url = url
-        response._content = b""
+        response.raw = io.BytesIO(b"")
         response.headers.update(
             {"WWW-Authenticate": 'Basic realm="x"'} if http_headers is None
             else http_headers)

@@ -279,6 +279,11 @@ def _throttle() -> None:
     _last_request_time = time.monotonic()
 
 
+def _no_login(request: requests.PreparedRequest) -> requests.PreparedRequest:
+    """An auth handler that adds nothing."""
+    return request
+
+
 def _query_nvd(params: dict) -> dict:
     """
     Issue a rate-limited NVD request and return the parsed JSON object.
@@ -300,6 +305,12 @@ def _query_nvd(params: dict) -> dict:
             params=params,
             headers=headers,
             timeout=REQUEST_TIMEOUT,
+            # Unlike requests to devices, this one uses the computer's proxy
+            # and certificate settings: some networks need them to get out.
+            # A .netrc login is never sent (an explicit auth disables it),
+            # and no redirect may carry the API key elsewhere (#44).
+            auth=_no_login,
+            allow_redirects=False,
         )
     except requests.exceptions.Timeout as e:
         raise _lookup_failed("NVD request timed out", params, e)
@@ -311,6 +322,11 @@ def _query_nvd(params: dict) -> dict:
         raise _lookup_failed(
             f"NVD rate limit reached (HTTP {status})", params, None, status
         )
+
+    if isinstance(status, int) and 300 <= status < 400:
+        raise _lookup_failed(
+            f"NVD returned an unexpected redirect (HTTP {status})", params,
+            None, status)
 
     try:
         response.raise_for_status()

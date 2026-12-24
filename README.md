@@ -272,6 +272,7 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 - Use `--dry-run` to see which credential tests would run without attempting any logins. It also skips the CVE lookup. Discovery, port scanning and banner reading still connect to the target.
 - The CVE lookup sends identified product names and versions to `services.nvd.nist.gov`. Use `--no-cve-lookup` (or untick the dashboard setting) to keep a scan entirely on your own network.
 - The credential tester includes hard limits (`max_attempts=5`, `lockout_threshold=3`, `max_failed_logins=3`) specifically to avoid triggering account lockouts on target devices. Do not modify these values carelessly.
+- Web requests to scanned devices never use this computer's proxy settings or `.netrc` logins, stop after 512 KB or 10 seconds, and never leave the device that was asked: redirects and UPnP addresses that point elsewhere are ignored. The CVE lookup is different on purpose. It does use the proxy and certificate settings (`HTTPS_PROXY`, `REQUESTS_CA_BUNDLE`), because some networks need them to reach the internet, but it never sends a `.netrc` login and follows no redirects.
 - Telnet probing uses raw socket I/O with built-in delays to avoid overwhelming resource-constrained firmware.
 - Scan activity is logged to the console; pass `--log-file scan.log` to also keep a file for audit trail purposes.
 - Results stored in the database may contain sensitive device and credential information — restrict access to the `iot_scanner.db` file accordingly.
@@ -375,6 +376,8 @@ python src/cli.py --web --web-host 0.0.0.0
 ```
 
 **Who can open it.** The dashboard listens on `127.0.0.1` (this computer only) unless you opt in to network access with `--web-host`. It has no login, so anyone who can reach it can read results and start scans. The Docker setup is local-only too; `docker-compose.yml` shows how to opt in.
+
+**Which address to use.** To stop other websites from reaching the dashboard through your browser (DNS rebinding), it only answers to `localhost`, `127.0.0.1` and `[::1]` on its own port, plus the `--web-host` address. With `--web-host 0.0.0.0` it also answers to IP addresses, but not to names. If you open it through a proxy, a hostname or a forwarded port, list that address in the environment variable `SCANNER_ALLOWED_HOSTS`, for example `SCANNER_ALLOWED_HOSTS=scanner.example,localhost:8080`.
 
 **Dry Run is on by default** in Settings, and stays on if the settings file is missing or unreadable. Password tests and CVE lookups only run when it is off. Settings saved earlier with Dry Run off are kept.
 

@@ -5,6 +5,9 @@ services:
       - scanner_data:/data
     environment:
       - CONFIG_PATH=/data/config.json
+      # The dashboard answers only to localhost and IP addresses on its own
+      # port. To open it by another name or port, list it here:
+      # - SCANNER_ALLOWED_HOSTS=scanner.example,localhost:8080
     cap_add:
       - NET_RAW
       - NET_ADMIN

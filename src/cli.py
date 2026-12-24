@@ -201,7 +201,7 @@ def main() -> None:
             from api.app import create_app
 
             db_config = _build_db_config(args)
-            app = create_app(db_config=db_config)
+            app = create_app(db_config=db_config, web_host=args.web_host)
             print(f"\nStarting IoT Security Scanner Web Dashboard on port {args.web_port}...")
             print(f"Open http://localhost:{args.web_port}/ in your browser\n")
             if args.web_host not in ("127.0.0.1", "localhost", "::1"):

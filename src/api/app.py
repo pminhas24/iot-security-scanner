@@ -15,12 +15,14 @@ from urllib.parse import urlsplit
 from flask import Flask, render_template, jsonify, request, abort, Response, stream_with_context
 from werkzeug.exceptions import HTTPException
 
-from api import presentation
+from api import host_guard, presentation
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(db_config: Optional[dict] = None) -> Flask:
+def create_app(
+    db_config: Optional[dict] = None, web_host: str = "127.0.0.1"
+) -> Flask:
     """
     Flask application factory.
 
@@ -28,6 +30,8 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         db_config: Database connection parameters dict.
             For SQLite: {"db_type": "sqlite", "db_path": "iot_scanner.db"}
             For PostgreSQL: {"db_type": "postgresql", "host": ..., ...}
+        web_host: Address the server listens on. It decides which Host
+            headers are answered; see api.host_guard.
 
     Returns:
         Configured Flask app.
@@ -59,6 +63,18 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         db = DatabaseManager(**app.config["DB_CONFIG"])
         db.connect()
         return db
+
+    @app.before_request
+    def guard_host() -> Optional[tuple[Response, int]]:
+        """Refuse hostnames that are not the dashboard's own (#48)."""
+        if host_guard.is_allowed(
+                request.headers.get("Host", ""), web_host,
+                int(request.environ["SERVER_PORT"]), request.is_secure):
+            return None
+        return jsonify({"error": (
+            "This address is not allowed. Open the dashboard at "
+            "http://localhost with its port, or add the name to "
+            "SCANNER_ALLOWED_HOSTS.")}), 403
 
     @app.before_request
     def guard_post_requests() -> Optional[tuple[Response, int]]:

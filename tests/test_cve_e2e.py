@@ -104,7 +104,7 @@ def test_fingerprinted_port_produces_real_cve_match(monkeypatch, tmp_path):
     #    faked, on the CPE path.
     calls = []
 
-    def _fake_get(url, params=None, headers=None, timeout=None):
+    def _fake_get(url, params=None, headers=None, timeout=None, **_kw):
         calls.append(params or {})
         return FakeNvdResponse(_nvd_payload_matching("8.9p1"))
 
@@ -155,7 +155,7 @@ def test_nvd_timeout_shows_unavailable_then_real_match_on_retry(
     db.initialize_schema()
 
     # --- Scan 1: NVD times out -----------------------------------------
-    def _timeout(url, params=None, headers=None, timeout=None):
+    def _timeout(url, params=None, headers=None, timeout=None, **_kw):
         raise requests.exceptions.Timeout("read timed out")
 
     monkeypatch.setattr(requests, "get", _timeout)
@@ -171,7 +171,7 @@ def test_nvd_timeout_shows_unavailable_then_real_match_on_retry(
     cve_lookup._last_request_time = 0.0
     monkeypatch.setattr(
         requests, "get",
-        lambda url, params=None, headers=None, timeout=None:
+        lambda url, params=None, headers=None, timeout=None, **_kw:
             FakeNvdResponse(_nvd_payload_matching("8.9p1")),
     )
     second = VulnerabilityChecker(cve_cache=CveCache(db)).check(
