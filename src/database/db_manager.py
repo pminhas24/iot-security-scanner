@@ -843,17 +843,17 @@ class DatabaseManager:
         device["vulnerabilities"] = self._standing_findings(ip_address)
         device["combined"] = any(
             v["device_id"] != device_id for v in device["vulnerabilities"])
-        if " port " not in device["password_check"]:
-            # It tried no passwords; say what another record's check did.
-            cursor.execute(
-                f"""SELECT password_check FROM devices d
-                    JOIN ({self._CANDIDATES}) c ON c.device_id = d.device_id
-                    WHERE d.ip_address = ? AND password_check LIKE '% port %'
-                    ORDER BY c.place LIMIT 1""",
-                (ip_address,),
-            )
-            if other := cursor.fetchone():
-                device["password_check"] = other["password_check"]
+        # The line that says most: an accepted password, then any port tested.
+        cursor.execute(
+            f"""SELECT password_check FROM devices d
+                JOIN ({self._CANDIDATES}) c ON c.device_id = d.device_id
+                WHERE d.ip_address = ?
+                ORDER BY password_check LIKE '%ACCEPTED%' DESC,
+                    password_check GLOB '* port [0-9]*:*' DESC, c.place
+                LIMIT 1""",
+            (ip_address,),
+        )
+        device["password_check"] = cursor.fetchone()["password_check"]
 
         return device
 

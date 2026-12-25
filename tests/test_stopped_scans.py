@@ -386,3 +386,19 @@ def test_a_file_mounted_on_its_own_is_written_directly(tmp_path, monkeypatch):
     monkeypatch.setattr("os.replace", busy)
     cli._save_json([rated("low")], str(tmp_path / "x.json"))
     assert (tmp_path / "x.json").read_text().startswith("[")
+
+
+@pytest.mark.parametrize("first, second, expected", [
+    ("SSH port 22: all 3 default passwords refused",
+     "SSH port 22: default password ACCEPTED", "ACCEPTED"),
+    ("no SSH, Telnet or HTTP port (22, 23, 80, 8080, 8443) is open",
+     "SSH port 22: all 3 default passwords refused", "refused"),
+    ("skipped (dry run)", "skipped (not part of this scan)", "dry run"),
+])
+def test_the_password_line_agrees_with_the_findings(dashboard, first, second, expected):
+    db, client = dashboard
+    for score, line in ((70, first), (60, second)):
+        result = rated("high", score == 60, score)
+        result.vulnerability_report.password_check = f"Password check: {line}"
+        db.save_scan("x", "full", [result], incomplete=score == 60)
+    assert expected in client.get(f"/api/devices/{IP}").json["password_check"]
