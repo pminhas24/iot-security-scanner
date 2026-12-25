@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 
 # A scan's place in time: when it ended, or was saved in one go.
 ENDED = "COALESCE(s.finished_at, s.scan_timestamp) DESC, s.scan_id DESC"
+# A device's records, best first. One that a stopped scan never got to check
+# does not replace an older result.
+BEST_RECORD = ("(s.status = 'incomplete' AND risk_level = 'not_assessed'), "
+               + ENDED)
 
 
 class DatabaseError(Exception):
@@ -254,9 +258,10 @@ class DatabaseManager:
         scan_type: str,
         results: list[DeviceScanResult],
         duration_sec: float = 0,
+        incomplete: bool = False,
     ) -> int:
         """
-        Save a complete scan session with all device data.
+        Save a scan session with all device data.
 
         Creates rows in scans, devices, open_ports, and vulnerabilities.
 
@@ -265,6 +270,7 @@ class DatabaseManager:
             scan_type: Scan type ('discovery', 'quick', 'full', 'targeted').
             results: List of DeviceScanResult objects.
             duration_sec: Scan duration in seconds.
+            incomplete: The scan was stopped before it finished.
 
         Returns:
             scan_id of the created scan record.
@@ -282,9 +288,10 @@ class DatabaseManager:
             if self.db_type == "sqlite":
                 cursor.execute(
                     """INSERT INTO scans (network_range, scan_type,
-                       devices_found, duration_sec)
-                       VALUES (?, ?, ?, ?)""",
-                    (network_range, scan_type, len(results), duration_sec),
+                       devices_found, duration_sec, status)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (network_range, scan_type, len(results), duration_sec,
+                     "incomplete" if incomplete else "completed"),
                 )
                 scan_id = cursor.lastrowid
             else:
@@ -768,7 +775,7 @@ class DatabaseManager:
     LATEST_DEVICES = f"""
         SELECT device_id FROM (
             SELECT d2.device_id, ROW_NUMBER() OVER (
-                PARTITION BY d2.ip_address ORDER BY {ENDED}) AS place
+                PARTITION BY d2.ip_address ORDER BY {BEST_RECORD}) AS place
             FROM devices d2 JOIN scans s ON s.scan_id = d2.scan_id)
         WHERE place = 1"""
 
@@ -777,17 +784,18 @@ class DatabaseManager:
         if self._conn is None:
             raise DatabaseError("Not connected to database")
         row = self._conn.execute(
-            f"SELECT * FROM scans s WHERE status = 'completed' "
-            f"ORDER BY {ENDED} LIMIT 1").fetchone()
+            f"SELECT * FROM scans s WHERE status IN ('completed', 'incomplete') "
+            f"ORDER BY status = 'incomplete', {ENDED} LIMIT 1").fetchone()
         return dict(row) if row else None
 
     def get_unfinished_scan(self) -> Optional[dict]:
-        """The running scan, or a failed one that is later than all others."""
+        """The running scan, or else the last one if it did not finish."""
         if active := self.get_active_scan():
             return active
         row = self._conn.execute(
             f"SELECT * FROM scans s ORDER BY {ENDED} LIMIT 1").fetchone()
-        return dict(row) if row and row["status"] == "failed" else None
+        return (dict(row) if row and row["status"] in ("failed", "incomplete")
+                else None)
 
     def get_not_assessed(self) -> list[dict]:
         """Devices whose latest scan cannot say whether they are safe."""
@@ -878,7 +886,7 @@ class DatabaseManager:
             f"""SELECT d.* FROM devices d
                 JOIN scans s ON d.scan_id = s.scan_id
                 WHERE d.ip_address = {placeholder}
-                ORDER BY {ENDED} LIMIT 1""",
+                ORDER BY {BEST_RECORD} LIMIT 1""",
             (ip_address,),
         )
         row = cursor.fetchone()

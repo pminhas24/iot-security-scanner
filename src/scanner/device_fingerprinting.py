@@ -282,7 +282,7 @@ class DeviceFingerprinter:
         best_confidence = 0.0
 
         for pattern, (device_type, confidence) in HOSTNAME_PATTERNS.items():
-            if re.search(pattern, hostname):
+            if re.search(rf"(?<![a-z])({pattern})(?![a-z])", hostname, re.I):
                 if confidence > best_confidence:
                     best_match = (device_type, confidence)
                     best_confidence = confidence

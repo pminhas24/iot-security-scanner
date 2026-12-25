@@ -154,6 +154,8 @@ class NetworkDiscovery:
             workers: How many hosts are checked at the same time.
         """
         self.workers = workers
+        # What a sweep that is stopped with Ctrl+C had found.
+        self.found_so_far: list[DiscoveredDevice] = []
         self.connect_timeout = connect_timeout
         self._probe = probe
         self._read_neighbours = read_neighbours or arp_table.read_neighbours
@@ -302,6 +304,7 @@ class NetworkDiscovery:
         logger.info(f"Starting quick scan on {network_range}")
 
         devices = self.discover_hosts(network_range, progress)
+        self.found_so_far = devices
         found = self._concurrently(
             lambda device: self._scan_ports(device.ip_address, self.IOT_PORTS),
             devices)
@@ -328,6 +331,7 @@ class NetworkDiscovery:
 
         hosts = list(network.hosts())
         devices: list[DiscoveredDevice] = []
+        self.found_so_far = devices
 
         def check(host: object) -> Optional[DiscoveredDevice]:
             ip = str(host)
@@ -484,6 +488,22 @@ class NetworkDiscovery:
         }
 
 
+def plain(text: object) -> str:
+    """
+    Text on one line without control characters.
+
+    Devices choose their own names, and could otherwise move the cursor,
+    change the window or write lines that look like the scanner's own (#54).
+    """
+    return "".join(c if c.isprintable() else " " for c in str(text))
+
+
+class _PlainFormatter(logging.Formatter):
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        record.message = plain(record.message)
+        return super().formatMessage(record)
+
+
 def setup_logging(level: int = logging.INFO, log_file: Optional[str] = None) -> None:
     """
     Configure logging for the network discovery module.
@@ -496,11 +516,12 @@ def setup_logging(level: int = logging.INFO, log_file: Optional[str] = None) -> 
 
     handlers = [logging.StreamHandler()]
     if log_file:
-        handlers.append(logging.FileHandler(log_file))
+        handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
+    for handler in handlers:
+        handler.setFormatter(_PlainFormatter(log_format))
 
     logging.basicConfig(
         level=level,
-        format=log_format,
         handlers=handlers
     )
 

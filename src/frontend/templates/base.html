@@ -46,10 +46,11 @@
         </div>
         <div class="field">
           <label for="setting-depth">Scan depth</label>
-          <select id="setting-depth" class="input">
-            <option value="full">Full (ports, known CVEs and password tests)</option>
-            <option value="quick">Quick (ports + known CVEs, no password tests)</option>
+          <select id="setting-depth" class="input" aria-describedby="depth-help">
+            <option value="full">Full (with password tests)</option>
+            <option value="quick">Quick (no password tests)</option>
           </select>
+          <p id="depth-help" class="help">Both look for open ports and known CVEs.</p>
         </div>
         <div class="field">
           <label for="setting-ports">Custom ports</label>

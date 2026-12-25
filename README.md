@@ -166,7 +166,7 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 | `cve_possible` | `may be affected - Microsoft's version numbers differ from upstream OpenSSH's (based on version)` | The device runs OpenSSH for Windows. |
 | `cve_possible` | `may be affected (lower confidence: ...)` | NVD lists the CVE against every version of the product with no bounds, or only for another platform (a Linux-only CVE on a Windows build), or the match came from the keyword fallback. |
 
-`cve_possible` findings add at most 15 points and never trigger the "at least High" rule, so a patched Ubuntu machine is not rated High on its version number alone. A CRITICAL match on a distribution build or on OpenSSH for Windows does rate the device at least Medium (unless the CVE is for another platform), because an old, unmaintained Debian or Raspbian device shows the same kind of banner. Check such a device's update status by hand.
+`cve_possible` findings add at most 15 points and never trigger the "at least High" rule, so a patched Ubuntu machine is not rated High on its version number alone. A CRITICAL match on a distribution build or on OpenSSH for Windows does rate the device at least Medium (unless the CVE is for another platform), because an old, unmaintained Debian or Raspbian device shows the same kind of banner. Check such a device's update status by hand. Medium is a deliberate choice (#33): High would flag most up-to-date Ubuntu and Debian machines, and warnings that are usually wrong get ignored.
 
 A failed lookup also appears as a `cve_lookup_unavailable` finding naming the service, the port and the reason, and the summary at the end of the scan counts the affected devices. It adds nothing to the risk score, so do not read a low score on such a device as a pass. In the dashboard, the device list shows **CVE check incomplete** for the device and the device page lists the finding under **Not checked**.
 
@@ -282,6 +282,8 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 ## Download and Run (Windows, no Python needed)
 
 A standalone `iot-scanner.exe` is published on the [Releases page](https://github.com/pminhas24/iot-security-scanner/releases). It is the scan-only command-line tool: everything in [Usage](#usage) except the web dashboard (`--web`) and the PostgreSQL option.
+
+**Stopping a scan with Ctrl+C** keeps what was found so far: it is printed, and saved if you used `-o` or `--save-db`, marked as incomplete (`"scan_incomplete": true` on every device in the JSON file). Devices that were not checked yet are listed as not assessed. The exit code is 130. The dashboard goes on showing the last completed scan and says that a later one was stopped.
 
 **Changed in v0.2.0:** started without any option, for example with a double-click, the program opens the dashboard in your browser. Before, it searched your network from the command line; use `-r` with your range for that. With any option it works as before. The exe keeps its results and settings in `%LOCALAPPDATA%\IoTScanner`, also for `--save-db` without `--db-path`.
 

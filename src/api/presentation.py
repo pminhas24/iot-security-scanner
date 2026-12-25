@@ -344,19 +344,21 @@ def report(
         scan_history: The latest scans.
         shown_scan: The latest scan that finished. It can be older than
             everything in scan_history.
-        newer_scan: A running scan, or a later one that failed.
+        newer_scan: A running scan, or a later one that failed or was stopped.
 
     Returns a dict with:
         state: "results", or why there are none: "none" (never scanned),
             "running", "failed" or "empty" (finished, nothing found).
         scan: the scan the state is about, or None.
-        newer: a later scan that is running or failed, or None.
+        newer: a later scan that is running, failed or stopped, or None.
         headline: the opening sentences, for the "results" state.
         notes: further sentences for that state.
     """
     latest = max(scan_history, key=lambda s: s["scan_id"], default=None)
     scan = shown_scan or newer_scan or latest
-    newer = newer_scan if shown_scan else None
+    newer = (newer_scan if shown_scan and newer_scan
+             and newer_scan["scan_id"] != shown_scan["scan_id"] else None)
+    stopped = bool(scan) and scan.get("status") == "incomplete"
     if not devices:
         state = "none"
         if scan:
@@ -383,8 +385,14 @@ def report(
         verdict = "None could be assessed."
     elif unknown:
         verdict = "Nothing urgent was found on the devices that were assessed."
+    elif stopped:
+        verdict = "Nothing urgent was found before the scan was stopped."
     else:
         verdict = "Nothing needs urgent attention."
+
+    if stopped:
+        notes.append("This scan was stopped before it finished, so there may be "
+                     "more devices and problems than listed here.")
 
     if unknown and scan_type != "discovery":
         notes.append(f"{_plural(unknown, 'device')} "

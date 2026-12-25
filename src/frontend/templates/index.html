@@ -15,6 +15,12 @@
     {% if newer.progress %}The scanner reported: {{ newer.progress }}.{% endif %}
     This page shows the last completed scan.
   </p>
+{% elif newer and newer.status == 'incomplete' %}
+  <p class="warning" role="status">
+    <strong>The latest scan was stopped before it finished.</strong>
+    This page shows the last completed scan. For a device that was checked
+    before the stop, its own page shows the newer result.
+  </p>
 {% endif %}
 {% if error %}
   <div role="alert">
@@ -135,7 +141,7 @@
         {{ past.scan_type | scan_type_label }} of <span class="mono">{{ past.network_range }}</span>:
         {% if past.status == 'running' %}running
         {% elif past.status == 'failed' %}did not finish
-        {% else %}{{ past.devices_found }} device{{ '' if past.devices_found == 1 else 's' }}{% endif %}
+        {% else %}{% if past.status == 'incomplete' %}stopped early, {% endif %}{{ past.devices_found }} device{{ '' if past.devices_found == 1 else 's' }}{% endif %}
       </span>
     </li>
     {% endfor %}

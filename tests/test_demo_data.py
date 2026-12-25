@@ -106,7 +106,8 @@ def test_demo_device_is_what_the_real_pipeline_would_report(demo):
     expected = checker.check(
         device,
         PortScanResult(demo["ip"], ports, [p for p in ports if p.is_dangerous]),
-        DeviceFingerprint(demo["ip"], device_type=demo["device_type"]),
+        DeviceFingerprint(demo["ip"], device_type=demo["device_type"],
+                          classification_confidence=match[1]),
     )
     expected_rows = {
         (v.vuln_type, v.severity.value, v.details, v.remediation, v.port)
