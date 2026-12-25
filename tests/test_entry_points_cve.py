@@ -313,7 +313,7 @@ def test_dashboard_scan_fingerprints_and_reports_a_cve(
     from api.app import create_app
 
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
-    app = create_app({"db_type": "sqlite", "db_path": str(tmp_path / "d.db")})
+    app = create_app({"db_path": str(tmp_path / "d.db")})
     app.config["TESTING"] = True
 
     with app.test_client() as client:

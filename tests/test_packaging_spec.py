@@ -56,8 +56,7 @@ def test_spec_includes_scan_only_and_vuln_check_hidden_imports() -> None:
 
 def test_spec_bundles_the_dashboard() -> None:
     text = _spec_text()
-    excluded = text[text.index('EXCLUDES = ['):text.index('a = Analysis')]
-    assert "'flask'" not in excluded and "'api'" not in excluded
+    assert 'excludes=[]' in text
     for needed in ('frontend/templates', 'frontend/static',
                    "copy_metadata('werkzeug')"):
         assert needed in text

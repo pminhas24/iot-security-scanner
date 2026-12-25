@@ -67,8 +67,12 @@ def secrets_in_environment(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("NETRC", str(netrc))
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:3128")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
-    monkeypatch.delenv("NO_PROXY", raising=False)
-    monkeypatch.delenv("no_proxy", raising=False)
+    # What this computer has set must not matter. The lower-case names win over
+    # the others, except on Windows, where the two are the same variable.
+    for name in ("no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("http_proxy", "https_proxy"):
+        monkeypatch.setenv(name, "http://proxy.example:3128")
 
 
 def upnp_reply(monkeypatch, location: str, sender: str = IP) -> None:

@@ -577,7 +577,6 @@ iot-security-scanner/
 - Service versions are only identified for SSH, FTP and plain-HTTP servers that announce them; services behind TLS are not identified
 - CVE matching compares version numbers only: a match means "may be affected", and distribution-patched software is only recognised when its banner names the distribution (see [CVE Lookup](#cve-lookup))
 - Devices are checked one at a time, so a network with many devices takes several minutes
-- SQLite is the only supported database; the `--db-type postgresql` option is known to be broken
 - UPnP/SSDP probing only runs when port 49152, 1900 or 5000 is found open, and none of those are in the default port list — add them with `--ports` to use it
 - Web dashboard scan triggers use background threads with no persistent job queue
 - MQTT and CoAP payloads are not actively probed — only port presence is noted
@@ -592,7 +591,6 @@ iot-security-scanner/
 - CoAP active probing (`GET /.well-known/core` resource discovery)
 - Scheduled recurring scans with change-detection alerts
 - Export to PDF / CSV for audit reporting
-- Docker image with pre-configured PostgreSQL backend
 - Passive scanning mode (ARP monitoring) to reduce active traffic footprint
 - Plugin interface for custom vulnerability checks and device signatures
 

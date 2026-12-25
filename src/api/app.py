@@ -40,8 +40,7 @@ def create_app(
 
     Args:
         db_config: Database connection parameters dict.
-            For SQLite: {"db_type": "sqlite", "db_path": "iot_scanner.db"}
-            For PostgreSQL: {"db_type": "postgresql", "host": ..., ...}
+            For example {"db_path": "iot_scanner.db"}.
         web_host: Address the server listens on. It decides which Host
             headers are answered; see api.host_guard.
 
@@ -62,7 +61,6 @@ def create_app(
     # Default DB config is env-driven so the Gunicorn app factory
     # (api.app:create_app()) can be configured without code changes.
     app.config["DB_CONFIG"] = db_config or {
-        "db_type": os.environ.get("SCANNER_DB_TYPE", "sqlite"),
         "db_path": os.environ.get("SCANNER_DB_PATH", "iot_scanner.db"),
     }
 

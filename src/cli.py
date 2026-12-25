@@ -154,21 +154,10 @@ Examples:
         help="Save scan results to database",
     )
     phase5.add_argument(
-        "--db-type",
-        choices=["sqlite", "postgresql"],
-        default="sqlite",
-        help="Database backend (default: sqlite)",
-    )
-    phase5.add_argument(
         "--db-path",
         default=str(app_paths.database_file()),
         help="SQLite database file path (default: %(default)s)",
     )
-    phase5.add_argument("--db-host", default="localhost", help="PostgreSQL host")
-    phase5.add_argument("--db-port", type=int, default=5432, help="PostgreSQL port")
-    phase5.add_argument("--db-name", default="iot_scanner", help="PostgreSQL database name")
-    phase5.add_argument("--db-user", default="iot_scanner", help="PostgreSQL user")
-    phase5.add_argument("--db-password", default="", help="PostgreSQL password")
 
     # === Phase 6: Web Dashboard (placeholder) ===
     phase6 = parser.add_argument_group("Web Dashboard (Phase 6)")
@@ -560,7 +549,7 @@ def _open_cve_cache(
     """
     Build the CVE cache for a CLI run.
 
-    With --save-db (SQLite) the cache lives in that database, so repeat
+    With --save-db the cache lives in that database, so repeat
     scans reuse earlier NVD answers. Otherwise it is in-memory for this
     run only, so the scanner does not create a database file the user
     never asked for.
@@ -571,7 +560,7 @@ def _open_cve_cache(
     """
     from scanner.cve_cache import CveCache, InMemoryCveStore
 
-    if args.save_db and args.db_type == "sqlite":
+    if args.save_db:
         from database.db_manager import DatabaseManager
 
         db = DatabaseManager(**_build_db_config(args))
@@ -687,24 +676,11 @@ def _save_json(
     print(f"[+] Results saved to {output_path}")
 
 
-def _build_db_config(args) -> dict:
+def _build_db_config(args: argparse.Namespace) -> dict:
     """Build database configuration dict from CLI args."""
-    if args.db_type == "sqlite":
-        if args.db_path == str(app_paths.database_file()):
-            app_paths.database_file().parent.mkdir(parents=True, exist_ok=True)
-        return {
-            "db_type": "sqlite",
-            "db_path": args.db_path,
-        }
-    else:
-        return {
-            "db_type": "postgresql",
-            "host": args.db_host,
-            "port": args.db_port,
-            "database": args.db_name,
-            "user": args.db_user,
-            "password": args.db_password,
-        }
+    if args.db_path == str(app_paths.database_file()):
+        app_paths.database_file().parent.mkdir(parents=True, exist_ok=True)
+    return {"db_path": args.db_path}
 
 
 if __name__ == "__main__":

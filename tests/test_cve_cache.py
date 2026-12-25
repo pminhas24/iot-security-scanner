@@ -45,7 +45,7 @@ def _detail(cve_id="CVE-2024-0001", severity=Severity.HIGH):
 @pytest.fixture
 def db(tmp_path):
     manager = DatabaseManager(
-        db_type="sqlite", db_path=str(tmp_path / "cve_cache.db")
+        db_path=str(tmp_path / "cve_cache.db")
     )
     manager.connect()
     manager.initialize_schema()

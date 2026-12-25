@@ -54,14 +54,14 @@ def dashboard(tmp_path, monkeypatch):
     """An (app client, database path) pair on an empty database file."""
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
     path = str(tmp_path / "d.db")
-    app = create_app({"db_type": "sqlite", "db_path": path})
+    app = create_app({"db_path": path})
     app.config["TESTING"] = True
     with app.test_client() as client:
         yield client, path
 
 
 def _save(path: str, *results: DeviceScanResult, scan_type: str = "full") -> None:
-    with DatabaseManager(db_type="sqlite", db_path=path) as db:
+    with DatabaseManager(db_path=path) as db:
         db.initialize_schema()
         db.save_scan("10.0.0.0/24", scan_type, list(results), 41.7)
 
@@ -272,7 +272,7 @@ def test_first_visit_explains_what_to_do(dashboard):
 
 
 def _scan_row(path: str, finish: str) -> None:
-    with DatabaseManager(db_type="sqlite", db_path=path) as db:
+    with DatabaseManager(db_path=path) as db:
         db.initialize_schema()
         scan_id = db.create_scan("10.0.0.0/24", "full")
         if finish == "failed":
@@ -301,7 +301,7 @@ def test_a_database_error_is_not_presented_as_no_scan(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
     broken = tmp_path / "broken.db"
     broken.write_bytes(b"not a database" * 100)
-    client = create_app({"db_type": "sqlite", "db_path": str(broken)}).test_client()
+    client = create_app({"db_path": str(broken)}).test_client()
     text = _text(client, "/")
     assert "could not be loaded" in text
     assert "No scan yet" not in text

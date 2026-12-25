@@ -159,7 +159,7 @@ def test_an_unwritable_json_file_does_not_lose_the_results(
         cli.main()
     assert stopped.value.code == 1
     assert "SCAN RESULTS (3 devices)" in capsys.readouterr().out
-    with DatabaseManager(db_type="sqlite", db_path=str(db)) as saved:
+    with DatabaseManager(db_path=str(db)) as saved:
         assert len(saved.get_all_devices()) == 3
 
 
@@ -293,7 +293,7 @@ def test_cli_and_json_say_not_assessed(
     ({"http_open_status": 200}, (80,), {}, "HTTP port 80: nothing to test"),
     ({}, (22,), {"dry_run": True}, "skipped (dry run)"),
     ({}, (22,), {"test_credentials": False}, "skipped (not part of this scan)"),
-    ({}, (8000,), {}, "no SSH, Telnet or web login port"),
+    ({}, (8000,), {}, "no SSH, Telnet or HTTP port"),
 ])
 def test_each_device_gets_a_password_check_line(
         monkeypatch, fakes, ports, options, expected):
@@ -336,7 +336,7 @@ def test_unidentified_ports_are_counted_in_the_cve_line(known, unknown, expected
 def dashboard(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
     path = tmp_path / "d.db"
-    app = create_app({"db_type": "sqlite", "db_path": str(path)})
+    app = create_app({"db_path": str(path)})
     with app.test_client() as client:
         yield client, path
 

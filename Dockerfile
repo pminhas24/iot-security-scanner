@@ -11,7 +11,6 @@ RUN groupadd -r scanner && useradd -r -g scanner scanner && \
     mkdir -p /data && chown scanner:scanner /data
 
 ENV PYTHONPATH=/app/src
-ENV SCANNER_DB_TYPE=sqlite
 ENV SCANNER_DB_PATH=/data/iot_scanner.db
 ENV CONFIG_PATH=/data/config.json
 

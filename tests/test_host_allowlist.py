@@ -18,7 +18,7 @@ from api.app import create_app
 
 def client(tmp_path, monkeypatch, **options: object):
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
-    return create_app({"db_type": "sqlite", "db_path": str(tmp_path / "d.db")},
+    return create_app({"db_path": str(tmp_path / "d.db")},
                       **options).test_client(use_cookies=False)
 
 

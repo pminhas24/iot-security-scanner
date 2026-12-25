@@ -3,8 +3,7 @@
 PyInstaller one-file spec for the standalone build (#4).
 
 Scope: the dashboard, which opens when the exe is started without
-arguments, and everything cli.py can do except `--db-type postgresql`
-(see excludes below). Build with:
+arguments, and everything cli.py can do. Build with:
 
     venv/Scripts/pyinstaller.exe iot-scanner.spec
 
@@ -20,12 +19,8 @@ SPECPATH = os.path.dirname(os.path.abspath(SPEC))
 SRC = os.path.join(SPECPATH, 'src')
 
 # scanner/__init__.py resolves VulnerabilityChecker/DeviceFingerprinter
-# lazily (#3), and cli.py imports both of them, plus api.app and
-# psycopg2, only inside function bodies gated by flags (--fingerprint,
-# --vuln-check, --web, --db-type postgresql). PyInstaller's static
-# bytecode analysis follows imports inside function bodies exactly the
-# same as top-level ones, so it finds the dashboard by itself, and will
-# happily pull in psycopg2 too unless told not to.
+# lazily (#3), so what they need is named here. The dashboard, which
+# cli.py and launcher.py import inside functions, is found by itself.
 HEAVY_SCAN_ONLY_IMPORTS = [
     # vulnerability_checker.py's dependency chain -- needed so
     # --vuln-check works standalone.
@@ -36,12 +31,6 @@ HEAVY_SCAN_ONLY_IMPORTS = [
 ]
 
 FRONTEND = os.path.join(SRC, 'frontend')
-
-EXCLUDES = [
-    # PostgreSQL backend -- CLAUDE.md marks it broken; SQLite (the
-    # default db_type) is the only supported backend for this build.
-    'psycopg2',
-]
 
 a = Analysis(
     [os.path.join(SRC, 'cli.py')],
@@ -60,7 +49,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=EXCLUDES,
+    excludes=[],
     noarchive=False,
     optimize=0,
 )

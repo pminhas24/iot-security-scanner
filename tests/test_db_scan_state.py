@@ -48,7 +48,7 @@ def db(tmp_path):
     own database.
     """
     manager = DatabaseManager(
-        db_type="sqlite", db_path=str(tmp_path / "scan_state.db")
+        db_path=str(tmp_path / "scan_state.db")
     )
     manager.connect()
     manager.initialize_schema()
@@ -125,7 +125,7 @@ def test_get_scan_state_idle_when_no_scans(db):
 def test_get_scan_state_idle_when_table_missing(tmp_path):
     """Defensive: a fresh, un-initialized DB returns idle, not an error."""
     manager = DatabaseManager(
-        db_type="sqlite", db_path=str(tmp_path / "empty.db")
+        db_path=str(tmp_path / "empty.db")
     )
     manager.connect()  # note: no initialize_schema()
     try:

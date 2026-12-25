@@ -1,13 +1,11 @@
-# Packaging: standalone scan-only Windows exe
+# Packaging: the standalone Windows exe
 
-Produces `dist/iot-scanner.exe` — a single-file, no-Python-required build of the
-CLI scan pipeline (discovery, port scanning, fingerprinting, vulnerability
-checking including `--vuln-check`, SQLite save, JSON output).
+Produces `dist/iot-scanner.exe`: one file that needs no Python. Started without
+arguments it opens the dashboard; with arguments it is the command-line tool.
 
-**Scope:** scan-only. The web dashboard (`--web`) and the PostgreSQL backend
-(`--db-type postgresql`) are intentionally excluded from the bundle — see
-"Why these are excluded" below. `--web` degrades to a
-"the web dashboard could not start" message rather than crashing.
+It contains the scanner, Flask, the `api` package, and the templates and static
+files of the dashboard. `src/launcher.py` starts the dashboard. Results and
+settings are kept in `%LOCALAPPDATA%\IoTScanner` (`src/app_paths.py`).
 
 ## Build
 
@@ -44,32 +42,23 @@ exe launched — but not that the paramiko/cryptography/bcrypt bundle works:
 a dry run never imports paramiko, `--self-test` does), and no `nmap`/`Npcap` reference anywhere in the output.
 
 `build/iot-scanner/warn-iot-scanner.txt` (written by every build) is worth
-checking after changing the spec — it lists every module PyInstaller's
-static analysis found and what it decided to do with it. Look for
-`excluded module named psycopg2` / `flask` to confirm the exclusions took,
-rather than those modules simply never having been searched for.
+checking after changing the spec: it lists the modules PyInstaller could not find.
+
+`python .github/ci/check_dashboard_exe.py dist/iot-scanner.exe` starts the exe
+without arguments on demo data and checks its pages. It never starts a scan.
+GitHub Actions runs it on every build.
 
 This is a fast local proxy, not the full smoke test — see the Cycle 2
 tracking issue (#5) for the Windows-Sandbox / Python-removed-from-PATH
 verification that this actually works on a machine with no Python
 installed at all.
 
-## Why these are excluded
-
-PyInstaller's static bytecode analysis follows `import` statements inside
-function bodies exactly the same as top-level ones. `cli.py` imports
-`api.app` (Flask) and `psycopg2` only inside branches gated by `--web` and
-`--db-type postgresql` respectively — analysis still finds and would bundle
-them unless told not to. `iot-scanner.spec`'s `excludes` list
-(`flask`, `api`, `psycopg2`) makes this explicit instead of relying on
-those code paths merely being unreached at analysis time.
-
 ## Why paramiko/cryptography/bcrypt/nacl are included
 
 `--vuln-check` needs `scanner.vulnerability_checker`, which needs
 `paramiko` (and transitively `cryptography`, `bcrypt`, `PyNaCl`). These
-are declared as explicit `hiddenimports` in the spec for the same reason
-the excludes are explicit: `scanner/__init__.py` resolves
+are declared as explicit `hiddenimports` in the spec, because
+`scanner/__init__.py` resolves
 `VulnerabilityChecker` lazily (#3), so nothing forces analysis to walk
 that import chain unless it's named directly.
 

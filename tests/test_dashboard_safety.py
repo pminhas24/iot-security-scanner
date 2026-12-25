@@ -34,7 +34,7 @@ OPEN_PORTS = (22, 23, 80)
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
-    app = create_app({"db_type": "sqlite", "db_path": str(tmp_path / "d.db")})
+    app = create_app({"db_path": str(tmp_path / "d.db")})
     app.config["TESTING"] = True
     with app.test_client() as c:
         yield c

@@ -87,7 +87,7 @@ def _serve(note: Path) -> int:
     _check_database(database)
     listener = _listen()
     port = listener.getsockname()[1]
-    app = create_app({"db_type": "sqlite", "db_path": str(database)}, web_host=HOST)
+    app = create_app({"db_path": str(database)}, web_host=HOST)
     app.config["INSTANCE"] = uuid.uuid4().hex
     server = make_server(HOST, port, app, threaded=True, fd=listener.fileno())
     listener.close()  # the server has its own copy
@@ -110,7 +110,7 @@ def _serve(note: Path) -> int:
 def _check_database(path: Path) -> None:
     from database.db_manager import DatabaseError, DatabaseManager
     try:
-        with DatabaseManager(db_type="sqlite", db_path=str(path)) as db:
+        with DatabaseManager(db_path=str(path)) as db:
             db.initialize_schema()
     except DatabaseError as e:
         raise StartError(f"It cannot read its results in {path}: {e}\n\n"

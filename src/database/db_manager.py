@@ -1,12 +1,10 @@
 """
 Database Manager for IoT Security Scanner.
 
-Provides CRUD operations for storing scan results. Supports both
-SQLite (default, zero-config) and PostgreSQL backends.
+Stores scan results in an SQLite file, which needs no setup.
 """
 
 import logging
-import os
 import sqlite3
 from typing import Optional
 
@@ -34,17 +32,12 @@ class DatabaseManager:
     """
     Manages database operations for scan results.
 
-    Supports dual backends:
-    - SQLite (default): Zero setup, stores to a local file.
-    - PostgreSQL: Production-ready, requires a running server.
-
     Usage:
-        with DatabaseManager(db_type="sqlite", db_path="scanner.db") as db:
+        with DatabaseManager(db_path="scanner.db") as db:
             db.initialize_schema()
             db.save_scan("192.168.1.0/24", "full", results)
     """
 
-    # SQLite schema (differs from PostgreSQL in auto-increment syntax)
     SQLITE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS scans (
         scan_id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -125,58 +118,25 @@ class DatabaseManager:
 
     def __init__(
         self,
-        db_type: str = "sqlite",
         db_path: str = "iot_scanner.db",
-        host: str = "localhost",
-        port: int = 5432,
-        database: str = "iot_scanner",
-        user: str = "iot_scanner",
-        password: str = "",
-    ):
+    ) -> None:
         """
         Initialize the DatabaseManager.
 
         Args:
-            db_type: "sqlite" or "postgresql".
-            db_path: Path for SQLite database file.
-            host: PostgreSQL host.
-            port: PostgreSQL port.
-            database: PostgreSQL database name.
-            user: PostgreSQL user.
-            password: PostgreSQL password.
+            db_path: Path of the SQLite database file.
         """
-        self.db_type = db_type.lower()
         self.db_path = db_path
-        self.pg_params = {
-            "host": host,
-            "port": port,
-            "database": database,
-            "user": user,
-            "password": password,
-        }
         self._conn = None
 
     def connect(self) -> None:
         """Establish database connection."""
         try:
-            if self.db_type == "sqlite":
-                self._conn = sqlite3.connect(self.db_path)
-                self._conn.execute("PRAGMA foreign_keys = ON")
-                self._conn.execute("PRAGMA journal_mode = WAL")
-                self._conn.row_factory = sqlite3.Row
-                logger.info(f"Connected to SQLite database: {self.db_path}")
-            elif self.db_type == "postgresql":
-                import psycopg2
-                import psycopg2.extras
-                self._conn = psycopg2.connect(**self.pg_params)
-                self._conn.autocommit = False
-                logger.info(
-                    f"Connected to PostgreSQL: "
-                    f"{self.pg_params['host']}:{self.pg_params['port']}/"
-                    f"{self.pg_params['database']}"
-                )
-            else:
-                raise DatabaseError(f"Unsupported database type: {self.db_type}")
+            self._conn = sqlite3.connect(self.db_path)
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            self._conn.execute("PRAGMA journal_mode = WAL")
+            self._conn.row_factory = sqlite3.Row
+            logger.info(f"Connected to SQLite database: {self.db_path}")
         except Exception as e:
             raise DatabaseError(f"Failed to connect to database: {e}")
 
@@ -194,29 +154,16 @@ class DatabaseManager:
     def initialize_schema(self) -> None:
         """
         Create database tables if they don't exist.
-
-        Uses the appropriate schema for the current backend.
         """
         if self._conn is None:
             raise DatabaseError("Not connected to database")
 
         try:
             cursor = self._conn.cursor()
-            if self.db_type == "sqlite":
-                cursor.executescript(self.SQLITE_SCHEMA)
-                self._upgrade_sqlite(cursor)
-            else:
-                # PostgreSQL: read from schema.sql
-                schema_path = os.path.join(
-                    os.path.dirname(__file__), "schema.sql"
-                )
-                with open(schema_path) as f:
-                    cursor.execute(f.read())
-                self._conn.commit()
+            cursor.executescript(self.SQLITE_SCHEMA)
+            self._upgrade_sqlite(cursor)
             logger.info("Database schema initialized")
         except Exception as e:
-            if self.db_type == "postgresql" and self._conn:
-                self._conn.rollback()
             raise DatabaseError(f"Failed to initialize schema: {e}")
 
     def _upgrade_sqlite(self, cursor: sqlite3.Cursor) -> None:
@@ -287,24 +234,14 @@ class DatabaseManager:
             cursor = self._conn.cursor()
 
             # Insert scan record
-            if self.db_type == "sqlite":
-                cursor.execute(
-                    """INSERT INTO scans (network_range, scan_type,
-                       devices_found, duration_sec, status)
-                       VALUES (?, ?, ?, ?, ?)""",
-                    (network_range, scan_type, len(results), duration_sec,
-                     "incomplete" if incomplete else "completed"),
-                )
-                scan_id = cursor.lastrowid
-            else:
-                cursor.execute(
-                    """INSERT INTO scans (network_range, scan_type,
-                       devices_found, duration_sec)
-                       VALUES (%s, %s, %s, %s) RETURNING scan_id""",
-                    (network_range, scan_type, len(results), duration_sec),
-                )
-                scan_id = cursor.fetchone()[0]
-
+            cursor.execute(
+                """INSERT INTO scans (network_range, scan_type,
+                   devices_found, duration_sec, status)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (network_range, scan_type, len(results), duration_sec,
+                 "incomplete" if incomplete else "completed"),
+            )
+            scan_id = cursor.lastrowid
             # Insert each device and its related data
             self._insert_results(cursor, scan_id, results)
 
@@ -364,23 +301,13 @@ class DatabaseManager:
 
         try:
             cursor = self._conn.cursor()
-            if self.db_type == "sqlite":
-                cursor.execute(
-                    """INSERT INTO scans (network_range, scan_type, status,
-                       progress, started_at)
-                       VALUES (?, ?, 'running', ?, datetime('now'))""",
-                    (network_range, scan_type, progress),
-                )
-                scan_id = cursor.lastrowid
-            else:
-                cursor.execute(
-                    """INSERT INTO scans (network_range, scan_type, status,
-                       progress, started_at)
-                       VALUES (%s, %s, 'running', %s, NOW())
-                       RETURNING scan_id""",
-                    (network_range, scan_type, progress),
-                )
-                scan_id = cursor.fetchone()[0]
+            cursor.execute(
+                """INSERT INTO scans (network_range, scan_type, status,
+                   progress, started_at)
+                   VALUES (?, ?, 'running', ?, datetime('now'))""",
+                (network_range, scan_type, progress),
+            )
+            scan_id = cursor.lastrowid
             self._conn.commit()
             logger.info(f"Created running scan {scan_id} ({network_range})")
             return scan_id
@@ -405,12 +332,11 @@ class DatabaseManager:
         if self._conn is None:
             raise DatabaseError("Not connected to database")
 
-        placeholder = "?" if self.db_type == "sqlite" else "%s"
         try:
             cursor = self._conn.cursor()
             cursor.execute(
-                f"UPDATE scans SET progress = {placeholder} "
-                f"WHERE scan_id = {placeholder}",
+                "UPDATE scans SET progress = ? "
+                "WHERE scan_id = ?",
                 (progress, scan_id),
             )
             self._conn.commit()
@@ -448,28 +374,16 @@ class DatabaseManager:
             cursor = self._conn.cursor()
             self._insert_results(cursor, scan_id, results)
 
-            if self.db_type == "sqlite":
-                cursor.execute(
-                    """UPDATE scans
-                       SET status = 'completed', devices_found = ?,
-                           duration_sec = ?, progress = ?,
-                           finished_at = datetime('now'),
-                           network_range = COALESCE(?, network_range)
-                       WHERE scan_id = ?""",
-                    (len(results), duration_sec, progress,
-                     network_range, scan_id),
-                )
-            else:
-                cursor.execute(
-                    """UPDATE scans
-                       SET status = 'completed', devices_found = %s,
-                           duration_sec = %s, progress = %s,
-                           finished_at = NOW(),
-                           network_range = COALESCE(%s, network_range)
-                       WHERE scan_id = %s""",
-                    (len(results), duration_sec, progress,
-                     network_range, scan_id),
-                )
+            cursor.execute(
+                """UPDATE scans
+                   SET status = 'completed', devices_found = ?,
+                       duration_sec = ?, progress = ?,
+                       finished_at = datetime('now'),
+                       network_range = COALESCE(?, network_range)
+                   WHERE scan_id = ?""",
+                (len(results), duration_sec, progress,
+                 network_range, scan_id),
+            )
             self._conn.commit()
             logger.info(
                 f"Completed scan {scan_id}: {len(results)} devices, "
@@ -486,15 +400,13 @@ class DatabaseManager:
             raise DatabaseError("Not connected to database")
 
         progress = f"Error: {error_msg}"
-        placeholder = "?" if self.db_type == "sqlite" else "%s"
-        now = "datetime('now')" if self.db_type == "sqlite" else "NOW()"
         try:
             cursor = self._conn.cursor()
             cursor.execute(
-                f"""UPDATE scans
-                    SET status = 'failed', progress = {placeholder},
-                        finished_at = {now}
-                    WHERE scan_id = {placeholder}""",
+                """UPDATE scans
+                    SET status = 'failed', progress = ?,
+                        finished_at = datetime('now')
+                    WHERE scan_id = ?""",
                 (progress, scan_id),
             )
             self._conn.commit()
@@ -525,8 +437,7 @@ class DatabaseManager:
             return None
         if not row:
             return None
-        return dict(row) if self.db_type == "sqlite" \
-            else self._pg_row_to_dict(row, cursor)
+        return dict(row)
 
     def get_scan_state(self, scan_id: Optional[int] = None) -> dict:
         """
@@ -552,17 +463,16 @@ class DatabaseManager:
         if self._conn is None:
             raise DatabaseError("Not connected to database")
 
-        placeholder = "?" if self.db_type == "sqlite" else "%s"
         try:
             cursor = self._conn.cursor()
             if scan_id is None:
                 cursor.execute(
-                    f"SELECT * FROM scans s "
+                    "SELECT * FROM scans s "
                     f"ORDER BY status = 'running' DESC, {ENDED} LIMIT 1"
                 )
             else:
                 cursor.execute(
-                    f"SELECT * FROM scans WHERE scan_id = {placeholder}",
+                    "SELECT * FROM scans WHERE scan_id = ?",
                     (scan_id,),
                 )
             row = cursor.fetchone()
@@ -570,8 +480,7 @@ class DatabaseManager:
             if not row:
                 return idle
 
-            scan = dict(row) if self.db_type == "sqlite" \
-                else self._pg_row_to_dict(row, cursor)
+            scan = dict(row)
 
             # Most recent successfully completed scan (for the dashboard).
             cursor.execute(
@@ -621,30 +530,16 @@ class DatabaseManager:
             result.cve_check,
         )
 
-        if self.db_type == "sqlite":
-            cursor.execute(
-                """INSERT INTO devices (scan_id, ip_address, hostname,
-                   mac_address, vendor, state, os_guess, device_type,
-                   manufacturer, model, firmware_version, risk_score,
-                   risk_level, not_assessed_reason, password_check,
-                   cve_check)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                params,
-            )
-            return cursor.lastrowid
-        else:
-            cursor.execute(
-                """INSERT INTO devices (scan_id, ip_address, hostname,
-                   mac_address, vendor, state, os_guess, device_type,
-                   manufacturer, model, firmware_version, risk_score,
-                   risk_level, not_assessed_reason, password_check,
-                   cve_check)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                           %s, %s, %s)
-                   RETURNING device_id""",
-                params,
-            )
-            return cursor.fetchone()[0]
+        cursor.execute(
+            """INSERT INTO devices (scan_id, ip_address, hostname,
+               mac_address, vendor, state, os_guess, device_type,
+               manufacturer, model, firmware_version, risk_score,
+               risk_level, not_assessed_reason, password_check,
+               cve_check)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            params,
+        )
+        return cursor.lastrowid
 
     def _insert_ports(
         self, cursor, device_id: int, result: DeviceScanResult
@@ -665,12 +560,11 @@ class DatabaseManager:
                 p.danger_reason,
                 p.severity.value,
             )
-            placeholder = "?" if self.db_type == "sqlite" else "%s"
             cursor.execute(
                 f"""INSERT INTO open_ports (device_id, port, protocol,
                     service, product, version, is_dangerous,
                     danger_reason, severity)
-                    VALUES ({', '.join([placeholder] * 9)})""",
+                    VALUES ({', '.join('?' * 9)})""",
                 params,
             )
 
@@ -690,11 +584,10 @@ class DatabaseManager:
                 v.remediation,
                 v.port,
             )
-            placeholder = "?" if self.db_type == "sqlite" else "%s"
             cursor.execute(
                 f"""INSERT INTO vulnerabilities (device_id, vuln_type,
                     severity, details, remediation, port)
-                    VALUES ({', '.join([placeholder] * 6)})""",
+                    VALUES ({', '.join('?' * 6)})""",
                 params,
             )
 
@@ -712,18 +605,16 @@ class DatabaseManager:
         if self._conn is None:
             raise DatabaseError("Not connected to database")
 
-        placeholder = "?" if self.db_type == "sqlite" else "%s"
         cursor = self._conn.cursor()
         cursor.execute(
-            f"""SELECT results_json, queried_at FROM cve_cache
-                WHERE cache_key = {placeholder}""",
+            """SELECT results_json, queried_at FROM cve_cache
+                WHERE cache_key = ?""",
             (cache_key,),
         )
         row = cursor.fetchone()
         if not row:
             return None
-        return dict(row) if self.db_type == "sqlite" \
-            else self._pg_row_to_dict(row, cursor)
+        return dict(row)
 
     def upsert_cve_cache(
         self,
@@ -741,28 +632,13 @@ class DatabaseManager:
 
         try:
             cursor = self._conn.cursor()
-            if self.db_type == "sqlite":
-                cursor.execute(
-                    """INSERT OR REPLACE INTO cve_cache
-                       (cache_key, cpe, product, version, results_json,
-                        queried_at)
-                       VALUES (?, ?, ?, ?, ?, datetime('now'))""",
-                    (cache_key, cpe, product, version, results_json),
-                )
-            else:
-                cursor.execute(
-                    """INSERT INTO cve_cache
-                       (cache_key, cpe, product, version, results_json,
-                        queried_at)
-                       VALUES (%s, %s, %s, %s, %s, NOW())
-                       ON CONFLICT (cache_key) DO UPDATE SET
-                           cpe = EXCLUDED.cpe,
-                           product = EXCLUDED.product,
-                           version = EXCLUDED.version,
-                           results_json = EXCLUDED.results_json,
-                           queried_at = EXCLUDED.queried_at""",
-                    (cache_key, cpe, product, version, results_json),
-                )
+            cursor.execute(
+                """INSERT OR REPLACE INTO cve_cache
+                   (cache_key, cpe, product, version, results_json,
+                    queried_at)
+                   VALUES (?, ?, ?, ?, ?, datetime('now'))""",
+                (cache_key, cpe, product, version, results_json),
+            )
             self._conn.commit()
         except Exception as e:
             if self._conn:
@@ -786,7 +662,7 @@ class DatabaseManager:
         if self._conn is None:
             raise DatabaseError("Not connected to database")
         row = self._conn.execute(
-            f"SELECT * FROM scans s WHERE status IN ('completed', 'incomplete') "
+            "SELECT * FROM scans s WHERE status IN ('completed', 'incomplete') "
             f"ORDER BY status = 'incomplete', {ENDED} LIMIT 1").fetchone()
         return dict(row) if row else None
 
@@ -832,35 +708,34 @@ class DatabaseManager:
                 return []
             scan_id = latest["scan_id"]
 
-        placeholder = "?" if self.db_type == "sqlite" else "%s"
         cursor.execute(
-            f"SELECT * FROM devices WHERE scan_id = {placeholder} "
-            f"ORDER BY risk_score DESC",
+            "SELECT * FROM devices WHERE scan_id = ? "
+            "ORDER BY risk_score DESC",
             (scan_id,),
         )
 
         devices = []
         for row in cursor.fetchall():
-            device = dict(row) if self.db_type == "sqlite" else self._pg_row_to_dict(row, cursor)
+            device = dict(row)
             device_id = device["device_id"]
 
             # Get ports
             cursor.execute(
-                f"SELECT * FROM open_ports WHERE device_id = {placeholder}",
+                "SELECT * FROM open_ports WHERE device_id = ?",
                 (device_id,),
             )
             device["ports"] = [
-                dict(r) if self.db_type == "sqlite" else self._pg_row_to_dict(r, cursor)
+                dict(r)
                 for r in cursor.fetchall()
             ]
 
             # Get vulnerabilities
             cursor.execute(
-                f"SELECT * FROM vulnerabilities WHERE device_id = {placeholder}",
+                "SELECT * FROM vulnerabilities WHERE device_id = ?",
                 (device_id,),
             )
             device["vulnerabilities"] = [
-                dict(r) if self.db_type == "sqlite" else self._pg_row_to_dict(r, cursor)
+                dict(r)
                 for r in cursor.fetchall()
             ]
 
@@ -882,12 +757,11 @@ class DatabaseManager:
             raise DatabaseError("Not connected to database")
 
         cursor = self._conn.cursor()
-        placeholder = "?" if self.db_type == "sqlite" else "%s"
 
         cursor.execute(
             f"""SELECT d.* FROM devices d
                 JOIN scans s ON d.scan_id = s.scan_id
-                WHERE d.ip_address = {placeholder}
+                WHERE d.ip_address = ?
                 ORDER BY {BEST_RECORD} LIMIT 1""",
             (ip_address,),
         )
@@ -895,24 +769,24 @@ class DatabaseManager:
         if not row:
             return None
 
-        device = dict(row) if self.db_type == "sqlite" else self._pg_row_to_dict(row, cursor)
+        device = dict(row)
         device_id = device["device_id"]
 
         cursor.execute(
-            f"SELECT * FROM open_ports WHERE device_id = {placeholder}",
+            "SELECT * FROM open_ports WHERE device_id = ?",
             (device_id,),
         )
         device["ports"] = [
-            dict(r) if self.db_type == "sqlite" else self._pg_row_to_dict(r, cursor)
+            dict(r)
             for r in cursor.fetchall()
         ]
 
         cursor.execute(
-            f"SELECT * FROM vulnerabilities WHERE device_id = {placeholder}",
+            "SELECT * FROM vulnerabilities WHERE device_id = ?",
             (device_id,),
         )
         device["vulnerabilities"] = [
-            dict(r) if self.db_type == "sqlite" else self._pg_row_to_dict(r, cursor)
+            dict(r)
             for r in cursor.fetchall()
         ]
 
@@ -940,7 +814,6 @@ class DatabaseManager:
             raise DatabaseError("Not connected to database")
 
         cursor = self._conn.cursor()
-        placeholder = "?" if self.db_type == "sqlite" else "%s"
 
         query = """
             SELECT v.*, d.ip_address, d.hostname, d.device_type
@@ -951,10 +824,10 @@ class DatabaseManager:
         params: list = []
 
         if severity:
-            query += f" AND v.severity = {placeholder}"
+            query += " AND v.severity = ?"
             params.append(severity)
         if device_id:
-            query += f" AND v.device_id = {placeholder}"
+            query += " AND v.device_id = ?"
             params.append(device_id)
         elif not history:
             query += f" AND d.device_id IN ({self.LATEST_DEVICES})"
@@ -963,7 +836,7 @@ class DatabaseManager:
 
         cursor.execute(query, params)
         return [
-            dict(r) if self.db_type == "sqlite" else self._pg_row_to_dict(r, cursor)
+            dict(r)
             for r in cursor.fetchall()
         ]
 
@@ -981,14 +854,13 @@ class DatabaseManager:
             raise DatabaseError("Not connected to database")
 
         cursor = self._conn.cursor()
-        placeholder = "?" if self.db_type == "sqlite" else "%s"
 
         cursor.execute(
-            f"SELECT * FROM scans ORDER BY scan_id DESC LIMIT {placeholder}",
+            "SELECT * FROM scans ORDER BY scan_id DESC LIMIT ?",
             (limit,),
         )
         return [
-            dict(r) if self.db_type == "sqlite" else self._pg_row_to_dict(r, cursor)
+            dict(r)
             for r in cursor.fetchall()
         ]
 
@@ -1015,27 +887,26 @@ class DatabaseManager:
             }
 
         scan_id = latest["scan_id"]
-        placeholder = "?" if self.db_type == "sqlite" else "%s"
 
         # Count by risk level
         cursor.execute(
-            f"""SELECT risk_level, COUNT(*) as cnt
-                FROM devices WHERE scan_id = {placeholder}
+            """SELECT risk_level, COUNT(*) as cnt
+                FROM devices WHERE scan_id = ?
                 GROUP BY risk_level""",
             (scan_id,),
         )
         counts = {"critical": 0, "high": 0, "medium": 0, "low": 0,
                   "not_assessed": 0}
         for row in cursor.fetchall():
-            level = row[0] if self.db_type != "sqlite" else row["risk_level"]
-            count = row[1] if self.db_type != "sqlite" else row["cnt"]
+            level = row["risk_level"]
+            count = row["cnt"]
             if level in counts:
                 counts[level] = count
 
         # Get average risk score
         cursor.execute(
-            f"""SELECT COUNT(*), AVG(risk_score)
-                FROM devices WHERE scan_id = {placeholder}""",
+            """SELECT COUNT(*), AVG(risk_score)
+                FROM devices WHERE scan_id = ?""",
             (scan_id,),
         )
         row = cursor.fetchone()
@@ -1044,19 +915,15 @@ class DatabaseManager:
 
         # Get most vulnerable device
         cursor.execute(
-            f"""SELECT ip_address, hostname, risk_score, risk_level
-                FROM devices WHERE scan_id = {placeholder}
+            """SELECT ip_address, hostname, risk_score, risk_level
+                FROM devices WHERE scan_id = ?
                 ORDER BY risk_score DESC LIMIT 1""",
             (scan_id,),
         )
         row = cursor.fetchone()
         most_vuln = None
         if row:
-            if self.db_type == "sqlite":
-                most_vuln = dict(row)
-            else:
-                most_vuln = self._pg_row_to_dict(row, cursor)
-
+            most_vuln = dict(row)
         return {
             "total_devices": total,
             "critical": counts["critical"],
@@ -1071,14 +938,6 @@ class DatabaseManager:
     # -------------------------------------------------------------------
     # Helpers
     # -------------------------------------------------------------------
-
-    @staticmethod
-    def _pg_row_to_dict(row, cursor) -> dict:
-        """Convert a psycopg2 row to a dict using cursor.description."""
-        if row is None:
-            return {}
-        columns = [desc[0] for desc in cursor.description]
-        return dict(zip(columns, row))
 
     def __enter__(self):
         self.connect()

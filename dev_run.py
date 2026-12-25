@@ -367,7 +367,7 @@ def seed_demo_data(db_path: str, reseed: bool = False) -> None:
 def run_server(db_path: str, port: int) -> None:
     from api.app import create_app
 
-    app = create_app({"db_type": "sqlite", "db_path": db_path})
+    app = create_app({"db_path": db_path})
     print(f"\n  Open http://localhost:{port}/ in your browser")
     print("  Press Ctrl+C to stop\n")
     app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False)

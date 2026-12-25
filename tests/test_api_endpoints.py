@@ -19,7 +19,7 @@ if 'scanner' not in sys.modules:
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
     from api.app import create_app
-    app = create_app({"db_type": "sqlite", "db_path": str(tmp_path / "d.db")})
+    app = create_app({"db_path": str(tmp_path / "d.db")})
     app.config["TESTING"] = True
     with app.test_client() as c:
         yield c
@@ -71,10 +71,10 @@ def test_scan_stream_yields_complete_event(tmp_path):
     # A real file DB (not :memory:) so the stream's connection and the
     # "scan worker" connection share state, mirroring multi-worker deploys.
     db_path = str(tmp_path / "stream.db")
-    app = create_app({"db_type": "sqlite", "db_path": db_path})
+    app = create_app({"db_path": db_path})
     app.config["TESTING"] = True
 
-    seed = DatabaseManager(db_type="sqlite", db_path=db_path)
+    seed = DatabaseManager(db_path=db_path)
     seed.connect()
     seed.initialize_schema()
     scan_id = seed.create_scan("192.168.1.0/24", "full")
@@ -83,7 +83,7 @@ def test_scan_stream_yields_complete_event(tmp_path):
 
     def finish():
         time.sleep(0.2)
-        d = DatabaseManager(db_type="sqlite", db_path=db_path)
+        d = DatabaseManager(db_path=db_path)
         d.connect()
         d.complete_scan(scan_id, [], duration_sec=0.1)
         d.disconnect()
@@ -295,7 +295,7 @@ def test_dashboard_flags_device_whose_cve_lookup_failed(tmp_path, monkeypatch):
         port=8000,
     )
     db_path = str(tmp_path / "dash.db")
-    with DatabaseManager(db_type="sqlite", db_path=db_path) as db:
+    with DatabaseManager(db_path=db_path) as db:
         db.initialize_schema()
         db.save_scan(
             network_range="10.0.0.0/24", scan_type="full",
@@ -306,7 +306,7 @@ def test_dashboard_flags_device_whose_cve_lookup_failed(tmp_path, monkeypatch):
         )
 
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
-    app = create_app({"db_type": "sqlite", "db_path": db_path})
+    app = create_app({"db_path": db_path})
     app.config["TESTING"] = True
     with app.test_client() as c:
         index = c.get("/").get_data(as_text=True)

@@ -1,5 +1,4 @@
 -- IoT Security Scanner - Results Viewer
--- PostgreSQL: psql -d iot_scanner -f scripts/view_results.sql
 -- SQLite:     sqlite3 iot_scanner.db < scripts/view_results.sql
 
 -- Latest Scan Summary
