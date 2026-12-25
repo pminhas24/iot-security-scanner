@@ -18,25 +18,36 @@ browser. No commands, and no Python, Nmap, driver or administrator rights needed
    own the network or have permission to scan it, and press **Start Scan**.
 5. To stop the program, close the small window.
 
-**Dry Run** is on at first: the scan finds your devices and their open ports, but
-tries no passwords and looks up no known flaws. The ratings then only cover the
-open ports, so "low" does not mean that a device is safe. For the full check, open **Settings** and turn Dry Run off. The scan
-then tries well-known factory passwords on your devices, at most 3 wrong ones for
-each, and sends the names and versions of the software it finds, nothing else, to
-the public NVD database on the internet.
+The scan finds your devices and their open ports, and looks up known flaws in the
+software it recognises. For that it sends the names and versions of the software,
+nothing else, to the public NVD database (nvd.nist.gov). To avoid that, untick
+**Check known CVEs** in **Settings**.
 
-## What changed since v0.1.1
+It tries no passwords, so "low" does not mean that a device is safe. For that
+check as well, tick **Try default passwords** in Settings. A Full scan then tries
+well-known factory passwords on your devices, at most 3 wrong ones for each, and
+asks you first every time. The results always say which checks did not run.
+
+## What changed since v0.1.0
 
 **The dashboard is in the exe**
 
-- **Started without any option, the program now opens the dashboard.** v0.1.1
+- **Started without any option, the program now opens the dashboard.** v0.1.0
   searched your network from the command line instead. If you have a shortcut or
   script that relies on that, add `-r` with your range. With an
   option it is still the command-line tool; what changed there is listed below.
 - Only this computer can open the dashboard. If port 5000 is taken, it uses
   another one. Starting the program again opens the page that is already running.
 - It asks once for each network whether you may scan it, and refuses addresses
-  on the public internet.
+  on the public internet. The question also says whether passwords will be tried
+  and whether anything is sent to nvd.nist.gov.
+- **Try default passwords** and **Check known CVEs** are separate settings. They
+  replace **Dry Run**, which switched both off. If you used the dashboard from
+  source or Docker before: no passwords are tried until you turn that on, whatever
+  your saved settings say, and the CVE check runs unless you had unticked it. On
+  the command line, `--dry-run` still means no logins and no CVE lookup.
+- The pages have a new design that also fits a phone. They list what to fix first
+  and load nothing from other websites.
 - Results and settings are kept in `%LOCALAPPDATA%\IoTScanner`. `--save-db`
   uses that folder too, instead of the folder you are in. To keep using an older
   database, name it with `--db-path`.
@@ -49,6 +60,13 @@ the public NVD database on the internet.
 
 **Results you can trust**
 
+- **Not assessed.** A device that did not answer, or whose checks failed or did
+  not run, is marked "not assessed" with the reason, instead of LOW. If you used
+  v0.1.0, scan again: its LOW ratings are not trusted.
+- One odd device no longer stops the scan. Its error is shown and the other
+  devices are still checked. The JSON file is written before the database.
+- Each device has a `Password check:` line that says what was tried, and the
+  `CVE check:` line counts open ports that could not be identified.
 - The last finished scan stays on the page while a new one runs or if it fails.
   A scan that was killed no longer blocks new ones.
 - Half a check never replaces a worse result: if a scan is stopped, the problems
@@ -62,6 +80,37 @@ the public NVD database on the internet.
   per device holds.
 - Text from devices can no longer change what your console shows.
 - `-q` lists the open ports it found, also without `-p`.
+
+**Known vulnerabilities**
+
+- **OpenSSH for Windows** is recognised and looked up. v0.1.0 could wrongly say
+  `no known CVEs found` for it.
+- Software that gives its name but no version is reported as not checked.
+- A CVE recorded only for another operating system is listed with lower
+  confidence.
+
+**Finding devices**
+
+- Devices on your own network that answer on none of the tried ports can now be
+  found through the computer's ARP table, without administrator rights.
+- MAC addresses and maker names are filled in for devices on your own network.
+
+**Default passwords**
+
+- The scanner tries `admin/admin`, `root/root` and `pi/raspberry`, and stops
+  after **3 failed logins per device**, counted across all its services.
+- A device that seems to accept any password is reported as inconclusive. v0.1.0
+  could report a default password that did not work, mostly on Telnet.
+
+**Safety**
+
+- Requests to scanned devices never use this computer's proxy or saved logins,
+  are limited in size and time, and do not follow a device to another address.
+- Wrong `--ports` values are refused before the scan starts.
+- `--self-test` checks that the download works on your computer. It opens no
+  connection.
+- The dashboard refuses requests under an unknown host name, and shows when
+  settings could not be saved.
 
 **Removed**
 
@@ -92,8 +141,9 @@ Replace `192.168.1.0/24` with your own network range. `--help` lists every optio
 
 The first start takes a few seconds while the exe unpacks itself. On a home
 network, finding the devices takes less than a minute. Checking them takes a few
-seconds each, or longer for devices with several services. Only the 20 seconds
-above were measured, and on a simulated network.
+seconds each, or longer for devices with several services. The CVE check adds about
+6 seconds for each different piece of software, and nothing for one it looked up in
+the last 7 days. Only the 20 seconds above were measured, and on a simulated network.
 
 ## Reading the results
 
@@ -103,8 +153,8 @@ the command line and its JSON file.
 
 ### Known-vulnerability (CVE) check
 
-When Dry Run is off (on the command line: `-p --vuln-check` without `--dry-run`), the scanner looks up each
-piece of software it identifies in the public
+Unless you switch it off (on the command line: with `-p --vuln-check` and without
+`--dry-run`), the scanner looks up each piece of software it identifies in the public
 [NVD](https://nvd.nist.gov/) vulnerability database.
 
 **What leaves your network:** only the product name and version of each
@@ -124,7 +174,7 @@ that finds nothing is not a clean bill of health (see
 | `... checked, no known CVEs found` | The lookup worked and the database listed nothing for those versions. It does **not** prove the device is safe. |
 | `INCOMPLETE - lookup unavailable ...` | The database could not be reached, was too busy, or has no record of that exact version. Those services were **not** checked. Run the scan again later (a version the database does not list will stay unchecked). |
 | `N open port(s) not identified, so NOT checked` | Those ports did not say what software runs on them, so there was nothing to look up. This can follow one of the lines above. |
-| `skipped (...)` | You ran with `--dry-run` or `--no-cve-lookup`. |
+| `skipped (...)` | You ran with `--dry-run` or `--no-cve-lookup`, or it is turned off in Settings. |
 | `not run - no port scan (add -p)` | You used `--vuln-check` without `-p`. Add `-p`. |
 
 If the lookup was unavailable, the device also shows a line beginning

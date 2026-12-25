@@ -98,7 +98,7 @@ CREATE INDEX IF NOT EXISTS idx_vulnerabilities_device ON vulnerabilities(device_
 # Demo data
 # ---------------------------------------------------------------------------
 
-# What a full scan with Dry Run off would report for six made-up devices. The
+# What a full scan that tries passwords would report for six made-up devices. The
 # ports, wording, ratings and scores follow the scanner's own rules (checked by
 # tests/test_demo_data.py), and the CVEs are real NVD entries for nginx 1.18.0.
 # MAC addresses and vendors are left out, as for devices on another subnet.

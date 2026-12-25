@@ -293,6 +293,8 @@ def test_cli_and_json_say_not_assessed(
     ({"http_open_status": 200}, (80,), {}, "HTTP port 80: nothing to test"),
     ({}, (22,), {"dry_run": True}, "skipped (dry run)"),
     ({}, (22,), {"test_credentials": False}, "skipped (not part of this scan)"),
+    ({}, (22,), {"test_credentials": False, "why_no_credentials": "turned off"},
+     "skipped (turned off)"),
     ({}, (8000,), {}, "no SSH, Telnet or HTTP port"),
 ])
 def test_each_device_gets_a_password_check_line(
@@ -381,7 +383,7 @@ def test_the_device_page_has_the_password_check_line(dashboard, network):
     client, _ = dashboard
     dashboard_scan(client)
     page = client.get(f"/device/{IPS[0]}").get_data(as_text=True)
-    assert "Password check" in page and "skipped (dry run)" in page
+    assert "Password check" in page and "skipped (turned off in Settings)" in page
 
 
 def test_a_missing_rating_is_never_low():
@@ -479,20 +481,35 @@ def page_text(client, url: str) -> str:
     return " ".join(client.get(url).get_data(as_text=True).split())
 
 
-def test_a_dry_run_is_named_even_without_a_login_port(dashboard, network):
-    client, _ = dashboard          # port 8000 only, Dry Run on by default
+def test_untried_passwords_are_named_even_without_a_login_port(dashboard, network):
+    client, _ = dashboard          # port 8000 only, no passwords by default
     dashboard_scan(client)
-    assert "Dry Run was on" in page_text(client, "/")
+    front = page_text(client, "/")
+    assert "passwords were not tested" in front
+    assert "known CVEs were not looked up" not in front
     page = page_text(client, f"/device/{IPS[0]}")
     assert "found no problems" not in page
-    assert "Not checked" in page and "skipped (dry run)" in page
+    assert "Not checked" in page
+    assert "Password check.</strong> skipped (turned off in Settings)" in page
+
+
+def test_a_command_line_dry_run_is_still_named_on_the_dashboard(
+        monkeypatch, capsys, tmp_path, network, dashboard):
+    client, db_path = dashboard
+    run_cli(monkeypatch, capsys, tmp_path, "-p", "--vuln-check", "--dry-run",
+            "--save-db", "--db-path", str(db_path))
+    assert ("This was a dry run, so passwords were not tested and known CVEs "
+            "were not looked up.") in page_text(client, "/")
+    assert "skipped (dry run)" in page_text(client, f"/device/{IPS[0]}")
 
 
 def test_a_cve_check_turned_off_is_named(monkeypatch, dashboard, network):
     client, _ = dashboard
-    client.post("/api/settings", json={"dry_run": False, "enable_cve_lookup": False})
+    client.post("/api/settings", json={"try_passwords": True, "enable_cve_lookup": False})
     dashboard_scan(client)
-    assert "turned off in Settings" in page_text(client, "/")
+    front = page_text(client, "/")
+    assert "known CVEs were not looked up" in front
+    assert "passwords were not tested" not in front
     page = page_text(client, f"/device/{IPS[0]}")
     assert "found no problems" not in page and "turned off in Settings" in page
 
@@ -504,7 +521,7 @@ def test_unidentified_and_untested_services_are_named(monkeypatch, dashboard, ne
     monkeypatch.setattr("time.sleep", lambda s: install_sleep(min(s, 0.02)))
     monkeypatch.setattr(PortScanner, "scan_device",
                         lambda self, ip, ports=None: scan_of(ip, 22, 8443))
-    client.post("/api/settings", json={"dry_run": False})
+    client.post("/api/settings", json={"try_passwords": True})
     dashboard_scan(client)
     page = page_text(client, f"/device/{IPS[0]}")
     assert "found no problems" not in page
@@ -547,11 +564,14 @@ def test_a_full_cli_scan_is_not_called_discovery(
     assert "skipped (--no-cve-lookup)" in page_text(client, f"/device/{IPS[0]}")
 
 
-def test_a_quick_dry_run_names_both_missing_checks(dashboard, network):
+@pytest.mark.parametrize("depth", ["quick", "full"])
+def test_both_missing_checks_are_named(dashboard, network, depth):
     client, _ = dashboard
-    dashboard_scan(client, "quick")
+    client.post("/api/settings", json={"enable_cve_lookup": False})
+    dashboard_scan(client, depth)
     text = page_text(client, "/")
-    assert "passwords were not tested and known CVEs were not looked up" in text
+    assert "passwords were not tested" in text
+    assert "known CVEs were not looked up" in text
 
 
 def test_a_check_turned_off_does_not_hide_other_gaps():

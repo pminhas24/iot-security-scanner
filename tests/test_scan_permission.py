@@ -131,7 +131,7 @@ def test_settings_refuse_a_public_range_and_tidy_a_good_one(client):
 def test_saving_settings_neither_loses_nor_adds_a_confirmation(client):
     start(client, confirmed_range=HOME)
     client.post("/api/settings", json={
-        "dry_run": True, "confirmed_ranges": ["10.0.0.0/24"]})
+        "try_passwords": False, "confirmed_ranges": ["10.0.0.0/24"]})
     assert client.get("/api/settings").json["confirmed_ranges"] == [HOME]
 
 
@@ -141,12 +141,9 @@ def test_a_damaged_confirmation_counts_as_none(client, stored):
     assert start(client).status_code == 428
 
 
-def test_the_page_asks_for_permission_and_explains_dry_run(client):
+def test_the_page_asks_for_permission_and_names_the_network(client):
     text = " ".join(client.get("/").get_data(as_text=True).split())
     assert "I own this network, or I have permission to scan it." in text
     box = re.search(r'<input id="confirm-box"[^>]*>', text).group(0)
     assert "required" in box and "checked" not in box
     assert 'id="detected-network"' in text
-    help_text = re.search(r'<p id="dryrun-help"[^>]*>(.*?)</p>', text).group(1)
-    for plain in ("turn it off", "factory passwords", "3 wrong", "internet"):
-        assert plain in help_text.lower()

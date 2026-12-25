@@ -7,7 +7,7 @@ def test_load_returns_defaults_when_no_file(tmp_path, monkeypatch):
     result = config.load()
     assert result["subnet"] == ""
     assert result["scan_depth"] == "full"
-    assert result["dry_run"] is True  # no logins until turned off
+    assert result["try_passwords"] is False  # no logins until turned on
     assert result["custom_ports"] == ""
     assert result["enable_cve_lookup"] is True  # on by default (#13)
 
@@ -29,12 +29,12 @@ def test_save_and_load_roundtrip(tmp_path, monkeypatch):
     importlib.reload(config)
     config.save({
         "subnet": "10.0.0.0/24", "scan_depth": "quick",
-        "custom_ports": "22,80", "dry_run": True,
+        "custom_ports": "22,80", "try_passwords": True,
     })
     result = config.load()
     assert result["subnet"] == "10.0.0.0/24"
     assert result["scan_depth"] == "quick"
-    assert result["dry_run"] is True
+    assert result["try_passwords"] is True
 
 
 def test_save_ignores_unknown_keys(tmp_path, monkeypatch):

@@ -173,7 +173,7 @@ class DatabaseManager:
         """
         Bring a database made by an older version up to date.
 
-        Before v0.1.1 "low" can mean "checked" or "a check failed or never
+        Before v0.2.0 "low" can mean "checked" or "a check failed or never
         ran": the two were not told apart, so neither is trusted.
         """
         have = {row[1] for row in cursor.execute("PRAGMA table_info(devices)")}

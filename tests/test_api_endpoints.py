@@ -208,17 +208,23 @@ def test_scan_uses_custom_ports_from_saved_settings(client):
     assert captured.get("ports") == [22, 80]
 
 
-def test_scan_passes_dry_run_to_vulnerability_checker(client):
+@pytest.mark.parametrize("cve", [True, False])
+@pytest.mark.parametrize("passwords", [True, False])
+def test_the_password_and_cve_settings_are_independent(client, passwords, cve):
     from unittest.mock import patch
     import sys
 
-    client.post("/api/settings", json={"dry_run": True})
+    client.post("/api/settings", json={
+        "try_passwords": passwords, "enable_cve_lookup": cve})
 
     captured = {}
     with patch.dict(sys.modules, _mock_scan_modules(captured)):
         _start_scan_and_wait(client, captured, "vc_kwargs")
 
-    assert captured.get("vc_kwargs") == {"dry_run": True}
+    kwargs = captured["vc_kwargs"]
+    assert kwargs.get("test_credentials", True) is passwords
+    assert ("cve_cache" in kwargs) is cve
+    assert not kwargs.get("dry_run")
 
 
 def test_scan_with_cve_lookup_switched_off_passes_no_cache(client):
@@ -238,8 +244,7 @@ def test_scan_passes_cve_cache_by_default(client):
     from unittest.mock import patch
     import sys
 
-    # CVE lookup is on by default (#13), but a dry run makes no lookups.
-    client.post("/api/settings", json={"dry_run": False})
+    # On by default (#13), without any setting saved.
     captured = {}
     with patch.dict(sys.modules, _mock_scan_modules(captured)):
         _start_scan_and_wait(client, captured, "vc_kwargs")

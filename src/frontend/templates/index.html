@@ -49,10 +49,11 @@
     <li>When it finishes, your devices are listed here, the ones that need attention first.</li>
   </ol>
   <p class="aside">
-    <strong>Dry Run</strong> is on by default, so a first scan finds devices and
-    open ports but tries no passwords and looks up no known CVEs. Turn it off in
-    Settings when you are ready for those checks. Only scan a network you own or
-    have permission to test.
+    A first scan finds devices and open ports and looks up known flaws (CVEs) in
+    the software it recognises. For that, it sends the names and versions of the
+    software to nvd.nist.gov. It tries no passwords, unless you turn on
+    <strong>Try default passwords</strong> in Settings. Only scan a network you
+    own or have permission to test.
   </p>
 
 {% elif summary.state == 'running' %}

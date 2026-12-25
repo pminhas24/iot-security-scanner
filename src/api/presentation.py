@@ -420,15 +420,19 @@ def report(
     if says("password_check", "dry run") or says("cve_check", "dry run") or any(
             _kind(v) == "default_credentials_check"
             for d in devices for v in d.get("vulnerabilities") or []):
-        notes.append("Dry Run was on, so passwords were not tested and known "
+        notes.append("This was a dry run, so passwords were not tested and known "
                      "CVEs were not looked up.")
     else:
         # A quick scan from the command line does test passwords.
         if says("password_check", "not part of this scan") or (
                 scan_type == "quick" and not says("password_check", ": ")):
             notes.append("This was a quick scan, so passwords were not tested.")
+        elif says("password_check", "turned off in Settings"):
+            notes.append("Trying default passwords was turned off in Settings, "
+                         "so passwords were not tested.")
         if says("cve_check", "turned off in Settings"):
-            notes.append("The known-CVE check is turned off in Settings.")
+            notes.append("The known-CVE check was turned off in Settings, so "
+                         "known CVEs were not looked up.")
         if says("cve_check", "--no-cve-lookup"):
             notes.append("This scan was run with --no-cve-lookup, so known CVEs "
                          "were not looked up.")

@@ -179,18 +179,27 @@ a home network.
 - [ ] **3.6** Double-click it again. **Expected:** the same page opens again, and
   the second small window closes by itself.
 
-- [ ] **3.7** On the page, open **Settings**. **Dry Run** is ticked. Enter
+- [ ] **3.7** On the page, open **Settings**. **Try default passwords** is not
+  ticked, and **Check known CVEs** is. Enter
   `8.8.8.0/24` as the subnet and save. **Expected:** it is refused, because it is
   not a home or office network. Close Settings.
 
 - [ ] **3.8** On a second PC (2B): check that the network shown is yours, press
-  **Scan My Network**, tick that you own it, and start. In the Sandbox, first
-  find your home range as in step 4.1 and enter it in Settings.
+  **Scan My Network**, read the question, tick that you own it, and start. In the
+  Sandbox, first find your home range as in step 4.1 and enter it in Settings.
 
-  **Expected:** you cannot start without the tick; the progress moves; and your
+  **Expected:** the question says that no passwords will be tried, and that names
+  and versions of software are sent to nvd.nist.gov. Its text, box and buttons are
+  clearly apart. You cannot start without the tick; the progress moves; and your
   router is in the list at the end. Devices that answered have a rating, ones that
-  did not are "not assessed". The page says that Dry Run was on, so passwords were
-  not tested and known CVEs were not looked up. Open one device: its page loads.
+  did not are "not assessed". The page says that trying default passwords was
+  turned off, so passwords were not tested. It does not say that CVEs were not
+  looked up. Open one device: under **Not checked** it says
+  `skipped (turned off in Settings)` for the password check.
+
+  Then tick **Try default passwords** in Settings, save, and press
+  **Scan My Network** again. **Expected:** the question warns that the scan will
+  try default passwords. Press **Cancel**, and untick the setting again.
 
 - [ ] **3.9** Close the small window. **Expected:** the page can no longer be
   reloaded. Double-click the exe once more: the results are still there. The

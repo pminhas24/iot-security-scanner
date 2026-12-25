@@ -32,19 +32,19 @@ document.querySelectorAll('time.local-time').forEach(el => {
 });
 
 // Whether a scan with these settings would try to log in to devices.
-function _triesPasswords(depth, dryRun) {
-  return (depth || 'full') === 'full' && !dryRun;
+function _triesPasswords(depth, tryPasswords) {
+  return (depth || 'full') === 'full' && !!tryPasswords;
 }
 
 function _updatePasswordWarning() {
   const tries = _triesPasswords(
     document.getElementById('setting-depth').value,
-    document.getElementById('setting-dryrun').checked,
+    document.getElementById('setting-passwords').checked,
   );
   document.getElementById('password-warning').classList.toggle('hidden', !tries);
 }
 
-['setting-depth', 'setting-dryrun'].forEach(id => {
+['setting-depth', 'setting-passwords'].forEach(id => {
   document.getElementById(id).addEventListener('change', _updatePasswordWarning);
 });
 
@@ -67,7 +67,7 @@ function _loadSettings() {
       document.getElementById('setting-subnet').value = s.subnet || '';
       document.getElementById('setting-depth').value = s.scan_depth || 'full';
       document.getElementById('setting-ports').value = s.custom_ports || '';
-      document.getElementById('setting-dryrun').checked = !!s.dry_run;
+      document.getElementById('setting-passwords').checked = !!s.try_passwords;
       document.getElementById('setting-cve').checked = !!s.enable_cve_lookup;
       _updatePasswordWarning();
       _settingsLoaded = true;
@@ -94,7 +94,7 @@ function saveSettings(e) {
     subnet: document.getElementById('setting-subnet').value.trim(),
     scan_depth: document.getElementById('setting-depth').value,
     custom_ports: document.getElementById('setting-ports').value.trim(),
-    dry_run: document.getElementById('setting-dryrun').checked,
+    try_passwords: document.getElementById('setting-passwords').checked,
     enable_cve_lookup: document.getElementById('setting-cve').checked,
   };
   fetch('/api/settings', {
@@ -158,18 +158,20 @@ async function startScan() {
       throw new Error('Your network could not be detected. Check that this ' +
         'computer is connected, or enter the range in Settings.');
     }
-    const tries = _triesPasswords(settings.scan_depth, settings.dry_run);
+    const depth = settings.scan_depth || 'full';
     const scan = {
-      scan_type: settings.scan_depth || 'full',
+      scan_type: depth,
       network_range: range,
-      tries_passwords: tries,  // what the user is told; the server compares
+      // What the user is told; the server compares.
+      tries_passwords: _triesPasswords(depth, settings.try_passwords),
+      looks_up_cves: depth !== 'discovery' && !!settings.enable_cve_lookup,
     };
     const confirmed = (settings.confirmed_ranges || []).includes(range);
-    if (tries || !confirmed) {
+    if (scan.tries_passwords || !confirmed) {
       button.disabled = false;
-      _askFirst(scan, tries, !confirmed);
+      _askFirst(scan, !confirmed);
     } else {
-      await _requestScan(scan, tries);
+      await _requestScan(scan);
     }
   } catch (error) {
     button.disabled = false;
@@ -177,10 +179,13 @@ async function startScan() {
   }
 }
 
-function _askFirst(scan, tries, askOwner) {
+function _askFirst(scan, askOwner) {
   _pendingScan = scan;
   document.getElementById('confirm-range').textContent = scan.network_range;
-  _show('confirm-passwords', tries);
+  _show('confirm-passwords', scan.tries_passwords);
+  _show('confirm-no-passwords', !scan.tries_passwords);
+  _show('confirm-cve', scan.looks_up_cves);
+  _show('confirm-no-cve', !scan.looks_up_cves);
   _show('confirm-owner', askOwner);
   const box = document.getElementById('confirm-box');
   box.checked = false;
@@ -203,7 +208,7 @@ async function confirmScan(event) {
   cancelScan();
   if (box.required) scan.confirmed_range = scan.network_range;
   try {
-    await _requestScan(scan, scan.tries_passwords);
+    await _requestScan(scan);
   } catch (error) {
     _showScanError(error.message);
   }
@@ -220,7 +225,7 @@ if (document.getElementById('content').dataset?.scanRunning !== undefined) {
   _followScan();
 }
 
-async function _requestScan(scan, tries) {
+async function _requestScan(scan) {
   const reply = await _getJson('/api/scan/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -228,7 +233,7 @@ async function _requestScan(scan, tries) {
   });
   if (reply.needs_confirmation) {
     document.getElementById('scan-btn').disabled = false;
-    _askFirst({ ...scan, network_range: reply.network_range }, tries, true);
+    _askFirst({ ...scan, network_range: reply.network_range }, true);
   } else {
     _followScan();
   }

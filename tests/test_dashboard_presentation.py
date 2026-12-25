@@ -266,7 +266,8 @@ def test_first_visit_explains_what_to_do(dashboard):
     text = _text(client, "/")
     assert "No scan yet" in text
     assert "Scan My Network" in text and "Settings" in text
-    assert "Dry Run" in text
+    assert "tries no passwords" in text and "nvd.nist.gov" in text
+    assert "Dry Run" not in text
     assert "no such table" not in text
     assert "<table" not in client.get("/").get_data(as_text=True)
 

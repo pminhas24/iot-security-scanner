@@ -15,7 +15,7 @@ No Python, no installation, no commands.
 3. The dashboard opens in your browser. Check that the network it shows is yours and press **Scan My Network**. Tick that you own it or have permission, and press **Start Scan**.
 4. To stop, close the small window that opened with it.
 
-The first scan is a **dry run**: it finds your devices but tries no passwords and looks up no known flaws, so a low rating is not the full picture. Turn Dry Run off in **Settings** for the full check. Only scan a network you own or have permission to test.
+The first scan finds your devices and looks up known flaws (CVEs) in their software, for which it sends the names and versions of that software to nvd.nist.gov. It tries **no passwords**, so a low rating is not the full picture: turn on **Try default passwords** in **Settings** for the full check. Only scan a network you own or have permission to test.
 
 ---
 
@@ -107,7 +107,7 @@ Scores are capped at 100. The final score maps to a risk level:
 | 0 – 29 | Low |
 | (none) | **Not assessed** |
 
-**Not assessed** (`not_assessed` in JSON and the API) means the scan cannot say whether the device is safe, and it is never shown as Low. It is used when the device did not answer on any port, when only discovery or a port scan was run, when a check broke off with an error, and when the device has a login service but no password test gave an answer. The reason is shown next to it. A problem that *was* found keeps its rating. A web page without an HTTP Basic login, and an SSH server that only takes keys, do not count as failed tests; nor do the checks that Dry Run or a Quick scan leaves out on purpose, or a CVE lookup that NVD did not answer: the rating then covers the checks that did run, and the missing ones are listed next to it. Devices rated Low by v0.1.0 are shown as not assessed too, because v0.1.0 did not record whether they had been checked.
+**Not assessed** (`not_assessed` in JSON and the API) means the scan cannot say whether the device is safe, and it is never shown as Low. It is used when the device did not answer on any port, when only discovery or a port scan was run, when a check broke off with an error, and when the device has a login service but no password test gave an answer. The reason is shown next to it. A problem that *was* found keeps its rating. A web page without an HTTP Basic login, and an SSH server that only takes keys, do not count as failed tests; nor do the checks that your settings, a Quick scan or `--dry-run` leave out on purpose, or a CVE lookup that NVD did not answer: the rating then covers the checks that did run, and the missing ones are listed next to it. Devices rated Low by v0.1.0 are shown as not assessed too, because v0.1.0 did not record whether they had been checked.
 
 **Context-aware severity:** Severity is not applied uniformly. If a port is expected for the identified device type (e.g., port 554/RTSP on a camera, port 80/HTTP on a router), the severity is downgraded — preventing false inflation of risk scores for properly configured devices. Unexpected dangerous ports on the same device type receive full severity weight.
 
@@ -139,9 +139,9 @@ During a vulnerability check, the scanner identifies the software and version be
 | Where | On by default? | How to switch it off |
 |---|---|---|
 | CLI and standalone exe | Yes, whenever you pass `--vuln-check` together with `-p` | Add `--no-cve-lookup` |
-| Web dashboard | Yes, for Quick and Full scans, but only once Dry Run is off | Untick **Settings → "Check known CVEs (NVD)"** |
+| Web dashboard | Yes, for Quick and Full scans, whether or not passwords are tried | Untick **Settings → "Check known CVEs (NVD)"** |
 
-It is always skipped in a dry run, and the dashboard starts with **Dry Run on**. A dashboard settings file that was saved earlier with the box unticked stays off.
+It is always skipped with `--dry-run`. A dashboard settings file that was saved earlier with the box unticked stays off.
 
 **What it sends.** For each identified service, only its product name and version (for example `OpenSSH 8.9p1`) are sent to `services.nvd.nist.gov`. No addresses, hostnames or anything else about your network leave your machine. It needs internet access.
 
@@ -167,7 +167,7 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 | `N service(s) checked, no known CVEs found` | The lookup ran and NVD listed nothing for those versions. It does **not** prove the device is safe (see [Limits](#limits)). |
 | `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request, or NVD has no record of that exact version (`NVD does not list ...`), or the software did not say which version it is. Those services were **not** checked. Scan again later if NVD was the problem; the other two will stay unchecked. |
 | `N open port(s) not identified, so NOT checked` | Those ports did not say what software runs on them, so there was nothing to look up. This can stand alone or follow one of the lines above. |
-| `skipped (dry run)` / `skipped (--no-cve-lookup)` | You turned it off for this run. |
+| `skipped (dry run)` / `skipped (--no-cve-lookup)` / `skipped (turned off in Settings)` | You turned it off. |
 | `not run - no port scan (add -p)` | `--vuln-check` was used without `-p`. |
 
 **Confidence.** A CVE finding is based on the version number the device announced, nothing more, so it is always worded "may be affected" and never as proof.
@@ -398,9 +398,13 @@ python src/cli.py --web --web-host 0.0.0.0
 
 **Which address to use.** To stop other websites from reaching the dashboard through your browser (DNS rebinding), it only answers to `localhost`, `127.0.0.1` and `[::1]` on its own port, plus the `--web-host` address. With `--web-host 0.0.0.0` it also answers to IP addresses, but not to names. If you open it through a proxy, a hostname or a forwarded port, list that address in the environment variable `SCANNER_ALLOWED_HOSTS`, for example `SCANNER_ALLOWED_HOSTS=scanner.example,localhost:8080`.
 
-**Dry Run is on by default** in Settings, and stays on if the settings file is missing or unreadable. Password tests and CVE lookups only run when it is off. Settings saved earlier with Dry Run off are kept.
+**Try default passwords is off by default** in Settings, and stays off if the settings file is missing or unreadable. It replaces Dry Run. A settings file from an older version never turns it on, not even one saved with Dry Run off: v0.1.0 saved it that way without asking.
 
-**Quick or Full.** A Quick scan never runs password tests, whatever the Dry Run setting. A Full scan runs them once Dry Run is off; the dashboard warns you in Settings and asks before it starts one.
+**Check known CVEs is a separate setting**, on by default. It works whether or not passwords are tried. The CLI's `--dry-run` skips both.
+
+**Quick or Full.** Both check the same ports and look up CVEs. A Quick scan never tries passwords, whatever the settings. A Full scan does once you turn that on; the dashboard warns you in Settings and asks before every such scan.
+
+**The question before a scan** comes up the first time you scan a network, and before every scan that tries passwords. It says whether passwords will be tried, and whether names and versions of software are sent to nvd.nist.gov.
 
 **Works offline.** The pages load their styles, fonts and scripts from this app only, never from another website.
 

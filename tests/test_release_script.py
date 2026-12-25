@@ -93,6 +93,25 @@ def test_artifact_name_takes_its_version_from_the_project() -> None:
         in workflow
 
 
+def test_v0_1_1_was_never_published_and_is_not_mentioned() -> None:
+    assert not os.path.exists(os.path.join(REPO_ROOT, 'docs', 'RELEASE_NOTES_v0.1.1.md'))
+    for name in (('README.md',), ('SETUP.md',), ('docs', 'SMOKE_TEST.md'),
+                 ('docs', 'smoke-test.md'), ('docs', 'packaging.md'),
+                 ('docs', 'RELEASE_NOTES_v0.1.0.md'),
+                 ('docs', 'RELEASE_NOTES_v0.2.0.md'),
+                 ('src', 'database', 'db_manager.py')):
+        assert '0.1.1' not in _read(*name), name
+
+
+def test_release_notes_cover_everything_since_v0_1_0() -> None:
+    text = _read('docs', 'RELEASE_NOTES_v0.2.0.md')
+    assert '## What changed since v0.1.0' in text
+    for change in ('Not assessed', 'OpenSSH for Windows', 'ARP table',
+                   '3 failed logins per device', 'inconclusive', '--self-test',
+                   'proxy', '--db-type', 'nvd.nist.gov', '--dry-run'):
+        assert change in text, change
+
+
 def test_release_notes_exist_for_the_version_without_a_made_up_hash() -> None:
     text = _read('docs', f'RELEASE_NOTES_v{_version()}.md')
     assert text.startswith(f'# IoT Security Scanner v{_version()}')
@@ -101,12 +120,12 @@ def test_release_notes_exist_for_the_version_without_a_made_up_hash() -> None:
     # Only HTTP Basic auth is tested, not login forms.
     assert 'web logins' not in text.lower()
     assert 'HTTP Basic' in text
-    for changed in ('Double-click', 'LOCALAPPDATA', 'Dry Run', 'without any option',
+    for changed in ('Double-click', 'LOCALAPPDATA', 'Try default passwords', 'without any option',
                     'pi/raspberry', 'MAC'):
         assert changed in text
 
 
-@pytest.mark.parametrize('version', ['0.1.0', '0.1.1', '0.2.0'])
+@pytest.mark.parametrize('version', ['0.1.0', '0.2.0'])
 def test_release_notes_cover_required_topics(version) -> None:
     text = _read('docs', f'RELEASE_NOTES_v{version}.md')
     for required in (

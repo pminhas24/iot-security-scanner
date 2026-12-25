@@ -122,11 +122,11 @@ def no_scan(monkeypatch):
     "multipart/form-data; boundary=x",
 ])
 def test_post_requires_json_content_type(client, no_scan, path, content_type):
-    config.save({"dry_run": True, "subnet": "10.0.0.0/24"})
-    r = client.post(path, data='{"dry_run": false}', content_type=content_type)
+    config.save({"try_passwords": False, "subnet": "10.0.0.0/24"})
+    r = client.post(path, data='{"try_passwords": true}', content_type=content_type)
     assert r.status_code == 415
     assert no_scan == []
-    assert config.load()["dry_run"] is True
+    assert config.load()["try_passwords"] is False
     assert config.load()["subnet"] == "10.0.0.0/24"
 
 
@@ -148,10 +148,10 @@ def test_post_rejects_a_body_that_is_not_a_json_object(
     "http://localhost.evil.example",
 ])
 def test_post_rejects_a_foreign_origin(client, no_scan, path, origin):
-    r = client.post(path, json={"dry_run": False}, headers={"Origin": origin})
+    r = client.post(path, json={"try_passwords": True}, headers={"Origin": origin})
     assert r.status_code == 403
     assert no_scan == []
-    assert config.load()["dry_run"] is True
+    assert config.load()["try_passwords"] is False
 
 
 @pytest.mark.parametrize("headers", [
@@ -270,9 +270,9 @@ def _scan(client, scan_type: str) -> dict:
     return client.get(f"/api/devices/{TARGET}").get_json()
 
 
-@pytest.mark.parametrize("dry_run", [True, False])
-def test_quick_scan_never_tests_passwords(client, login_attempts, dry_run):
-    config.save({"dry_run": dry_run, "enable_cve_lookup": False})
+@pytest.mark.parametrize("try_passwords", [True, False])
+def test_quick_scan_never_tests_passwords(client, login_attempts, try_passwords):
+    config.save({"try_passwords": try_passwords, "enable_cve_lookup": False})
     device = _scan(client, "quick")
     assert login_attempts == []
     kinds = {v["vuln_type"] for v in device["vulnerabilities"]}
@@ -281,11 +281,11 @@ def test_quick_scan_never_tests_passwords(client, login_attempts, dry_run):
     assert "default_credentials_check" not in kinds
 
 
-def test_full_scan_still_tests_passwords_when_dry_run_is_off(
+def test_full_scan_tests_passwords_when_that_is_turned_on(
     client, login_attempts
 ):
     """Control: proves the spies above would notice a password test."""
-    config.save({"dry_run": False, "enable_cve_lookup": False})
+    config.save({"try_passwords": True, "enable_cve_lookup": False})
     _scan(client, "full")
     assert set(login_attempts) == {"ssh", "telnet", "http"}
 
@@ -306,51 +306,120 @@ def test_quick_option_says_it_runs_no_password_tests(client):
 
 
 # ---------------------------------------------------------------------------
-# 4. Dry run is on unless a readable settings file turns it off
+# 4. No passwords are tried unless the user turned that on
 # ---------------------------------------------------------------------------
 
-def test_dry_run_is_on_when_there_is_no_settings_file(client):
-    assert config.load()["dry_run"] is True
-
-
 @pytest.mark.parametrize("content", [
-    b"", b'{"dry_run": fal', b"not json", b"[]", b"null", b"\xff\xfe\x00bad",
-    b'{"subnet": "10.0.0.0/24"}',
-    b'{"dry_run": null}', b'{"dry_run": 0}', b'{"dry_run": "false"}',
+    None, b"", b'{"try_passwords": tru', b"not json", b"[]", b"null",
+    b"\xff\xfe\x00bad", b'{"subnet": "10.0.0.0/24"}',
+    b'{"try_passwords": null}', b'{"try_passwords": 1}',
+    b'{"try_passwords": "true"}', b'{"try_passwords": [true]}',
+    # Older versions. v0.1.0 saved "dry_run": false without being asked, so
+    # it does not say that the user wanted passwords to be tried.
+    b'{"dry_run": false}', b'{"dry_run": true}',
+    b'{"dry_run": false, "scan_depth": "full", "enable_cve_lookup": true}',
 ])
-def test_dry_run_stays_on_unless_explicitly_false(client, tmp_path, content):
-    (tmp_path / "config.json").write_bytes(content)
-    assert config.load()["dry_run"] is True
+def test_only_an_explicit_true_tries_passwords(
+        client, login_attempts, tmp_path, content):
+    if content is not None:
+        (tmp_path / "config.json").write_bytes(content)
+    assert config.load()["try_passwords"] is False
+    assert client.get("/api/settings").get_json()["try_passwords"] is False
 
 
-def test_dry_run_can_be_turned_off_on_purpose(client, tmp_path):
+@pytest.mark.parametrize("old", [True, False])
+def test_a_full_scan_with_old_settings_attempts_no_login(
+        client, login_attempts, tmp_path, old):
+    (tmp_path / "config.json").write_text(json.dumps(
+        {"dry_run": old, "enable_cve_lookup": False}))
+    device = _scan(client, "full")
+    assert login_attempts == []
+    assert device["password_check"] == (
+        "Password check: skipped (turned off in Settings)")
+
+
+def test_an_old_page_cannot_turn_passwords_on(client):
+    """A page still open from an older version sends dry_run."""
     client.post("/api/settings", json={"dry_run": False})
-    assert json.loads((tmp_path / "config.json").read_text())["dry_run"] is False
-    assert config.load()["dry_run"] is False
+    assert config.load()["try_passwords"] is False
+
+
+def test_passwords_can_be_turned_on_on_purpose(client, tmp_path):
+    client.post("/api/settings", json={"try_passwords": True})
+    saved = json.loads((tmp_path / "config.json").read_text())
+    assert saved["try_passwords"] is True and "dry_run" not in saved
+    assert config.load()["try_passwords"] is True
+
+
+def test_a_network_confirmed_under_dry_run_is_asked_about_again(client, tmp_path):
+    """The question then did not say that anything is sent to NVD."""
+    (tmp_path / "config.json").write_text(json.dumps({
+        "dry_run": True, "confirmed_ranges": ["10.0.0.0/24"]}))
+    assert client.get("/api/settings").get_json()["confirmed_ranges"] == []
+    config.confirm_range("10.0.0.0/24")
+    assert config.load()["confirmed_ranges"] == ["10.0.0.0/24"]
+
+
+@pytest.mark.parametrize("stored, used", [
+    ("{}", True), ('{"enable_cve_lookup": true}', True),
+    ('{"enable_cve_lookup": false}', False),
+    ('{"enable_cve_lookup": "false"}', False),
+    ('{"enable_cve_lookup": null}', False),
+    ('{"dry_run": true}', True), ('{"dry_run": true, "enable_cve_lookup": false}', False),
+])
+def test_the_cve_check_is_on_unless_it_was_turned_off(client, tmp_path, stored, used):
+    (tmp_path / "config.json").write_text(stored)
+    assert config.load()["enable_cve_lookup"] is used
 
 
 def test_full_scan_with_no_settings_file_attempts_no_login(
-    client, login_attempts
+    client, login_attempts, monkeypatch
 ):
+    monkeypatch.setattr("scanner.cve_cache.lookup_cves", lambda *a, **k: [])
     device = _scan(client, "full")
     assert login_attempts == []
-    assert "default_credentials_check" in {
+    assert "default_credentials_check" not in {
         v["vuln_type"] for v in device["vulnerabilities"]
     }
 
 
-def test_dry_run_box_is_ticked_before_settings_load(client):
-    """If loading settings fails, saving the form must not turn it off."""
-    page = client.get("/").get_data(as_text=True)
-    box = re.search(r'<input id="setting-dryrun"[^>]*>', page).group(0)
-    assert "checked" in box.split()
+def _page(client) -> str:
+    return " ".join(client.get("/").get_data(as_text=True).split())
 
 
-def test_dry_run_setting_says_what_it_holds_back(client):
-    """Worded to be true whether the box is ticked or not."""
-    page = " ".join(client.get("/").get_data(as_text=True).split())
-    assert ("Recommended. While this is on, no passwords are tried and no CVEs "
-            "are looked up. If you turn it off,") in page
+def test_the_password_box_is_not_ticked_and_replaces_dry_run(client):
+    page = _page(client)
+    box = re.search(r'<input id="setting-passwords"[^>]*>', page).group(0)
+    assert "checked" not in box
+    assert "<span>Try default passwords</span>" in page
+    assert "dry run" not in page.lower() and "setting-dryrun" not in page
+
+
+def test_the_password_setting_says_what_it_does(client):
+    text = re.search(r'<p id="passwords-help"[^>]*>(.*?)</p>', _page(client)).group(1)
+    for plain in ("Off by default", "factory passwords", "at most 3 wrong", "Full"):
+        assert plain in text
+    assert "CVE" not in text  # that is the other box
+
+
+def test_the_question_says_whether_passwords_and_nvd_are_used(client):
+    page = _page(client)
+
+    def line(name: str) -> str:
+        return re.search(rf'<p id="{name}"[^>]*>(.*?)</p>', page).group(1)
+
+    assert "will not try any passwords" in line("confirm-no-passwords")
+    sent = line("confirm-cve")
+    assert "names and versions" in sent and "nvd.nist.gov" in sent
+    assert "not looked up" in line("confirm-no-cve")
+    assert "nothing is sent to nvd.nist.gov" in line("confirm-no-cve")
+
+
+@pytest.mark.parametrize("name", ["app.css", "../styles/app.css"])
+def test_the_question_has_room_between_its_parts(client, name):
+    css = (ROOT / "src" / "frontend" / "static" / name).read_text("utf-8")
+    assert re.search(r"\.confirm-parts\s*\{[^}]*gap:", css)
+    assert re.search(r'<form [^>]*class="[^"]*confirm-parts', _page(client))
 
 
 def test_the_question_before_a_scan_warns_about_passwords(client):
@@ -409,15 +478,19 @@ const warningHidden = () =>
   context.toggleSettings();
   await settle();
   const onLoad = warningHidden();
-  element('setting-dryrun').checked = !element('setting-dryrun').checked;
-  element('setting-dryrun').listeners.change();
-  const afterDryRunFlipped = warningHidden();
+  element('setting-passwords').checked = !element('setting-passwords').checked;
+  element('setting-passwords').listeners.change();
+  const afterFlip = warningHidden();
   context.startScan();
   await settle();
   const shown = id => !element(id).classList.contains('hidden');
   if (shown('scan-confirm')) {
     asked.push({ range: element('confirm-range').textContent,
-                 passwords: shown('confirm-passwords'), owner: shown('confirm-owner') });
+                 passwords: shown('confirm-passwords'), owner: shown('confirm-owner'),
+                 cve: shown('confirm-cve') });
+    // Exactly one of each pair of sentences is shown.
+    for (const what of ['passwords', 'cve'])
+      if (shown(`confirm-${what}`) === shown(`confirm-no-${what}`)) throw new Error(what);
     // The browser itself would refuse to send the form without the tick.
     context.confirmScan({ preventDefault() {} });
     await settle();
@@ -427,18 +500,20 @@ const warningHidden = () =>
     await settle();
   }
   const error = element('scan-error').textContent;
-  console.log(JSON.stringify({ asked, posts, bodies, error, onLoad, afterDryRunFlipped }));
+  console.log(JSON.stringify({ asked, posts, bodies, error, onLoad, afterFlip }));
 })();
 """
 
 
-def _run_app_js(tmp_path: Path, depth: str, dry_run: bool, answer: bool,
-                confirmed: tuple = (), subnet: str = "10.0.0.0/24") -> dict:
+def _run_app_js(tmp_path: Path, depth: str, try_passwords: bool, answer: bool,
+                confirmed: tuple = (), subnet: str = "10.0.0.0/24",
+                cve: bool = True) -> dict:
     harness = tmp_path / "harness.js"
     harness.write_text(APP_JS_HARNESS, encoding="utf-8")
     script = ROOT / "src" / "frontend" / "static" / "app.js"
     state = {"answer": answer, "settings": {
-        "subnet": subnet, "scan_depth": depth, "dry_run": dry_run,
+        "subnet": subnet, "scan_depth": depth,
+        "try_passwords": try_passwords, "enable_cve_lookup": cve,
         "confirmed_ranges": confirmed,
     }}
     done = subprocess.run(
@@ -458,54 +533,57 @@ needs_node = pytest.mark.skipif(
     (False, []), (True, ["/api/scan/start"]),
 ])
 def test_scan_that_tries_passwords_asks_first(tmp_path, answer, posts):
-    result = _run_app_js(tmp_path, "full", False, answer)
+    result = _run_app_js(tmp_path, "full", True, answer)
     assert result["asked"] == [
-        {"range": "10.0.0.0/24", "passwords": True, "owner": True}]
+        {"range": "10.0.0.0/24", "passwords": True, "owner": True, "cve": True}]
     assert result["posts"] == posts
     assert [b["confirmed_range"] for b in result["bodies"]] == ["10.0.0.0/24"] * answer
 
 
 @needs_node
 def test_passwords_are_asked_about_even_on_a_confirmed_network(tmp_path):
-    result = _run_app_js(tmp_path, "full", False, False, ("10.0.0.0/24",))
+    result = _run_app_js(tmp_path, "full", True, False, ("10.0.0.0/24",))
     assert result["asked"] == [
-        {"range": "10.0.0.0/24", "passwords": True, "owner": False}]
+        {"range": "10.0.0.0/24", "passwords": True, "owner": False, "cve": True}]
 
 
 @needs_node
+@pytest.mark.parametrize("cve", [True, False])
 @pytest.mark.parametrize("answer", [True, False])
-def test_a_new_network_is_asked_about_even_in_a_dry_run(tmp_path, answer):
-    result = _run_app_js(tmp_path, "full", True, answer, ("10.0.1.0/24",))
+def test_a_new_network_is_asked_about_even_without_passwords(tmp_path, answer, cve):
+    result = _run_app_js(
+        tmp_path, "full", False, answer, ("10.0.1.0/24",), cve=cve)
     assert result["asked"] == [
-        {"range": "10.0.0.0/24", "passwords": False, "owner": True}]
+        {"range": "10.0.0.0/24", "passwords": False, "owner": True, "cve": cve}]
     assert len(result["posts"]) == answer
+    assert [b["looks_up_cves"] for b in result["bodies"]] == [cve] * answer
 
 
 @needs_node
-@pytest.mark.parametrize("depth, dry_run", [
-    ("full", True), ("quick", True), ("quick", False),
+@pytest.mark.parametrize("depth, try_passwords", [
+    ("full", False), ("quick", True), ("quick", False),
 ])
 def test_scan_that_tries_no_passwords_starts_without_asking(
-    tmp_path, depth, dry_run
+    tmp_path, depth, try_passwords
 ):
-    result = _run_app_js(tmp_path, depth, dry_run, False, ("10.0.0.0/24",))
+    result = _run_app_js(tmp_path, depth, try_passwords, False, ("10.0.0.0/24",))
     assert result["asked"] == []
     assert result["posts"] == ["/api/scan/start"]
 
 
 @needs_node
-@pytest.mark.parametrize("depth, dry_run, on_load, after_flip", [
-    ("full", False, "shown", "hidden"),
-    ("full", True, "hidden", "shown"),
+@pytest.mark.parametrize("depth, try_passwords, on_load, after_flip", [
+    ("full", True, "shown", "hidden"),
+    ("full", False, "hidden", "shown"),
     ("quick", False, "hidden", "hidden"),
     ("quick", True, "hidden", "hidden"),
 ])
-def test_settings_warning_follows_depth_and_dry_run(
-    tmp_path, depth, dry_run, on_load, after_flip
+def test_settings_warning_follows_depth_and_password_box(
+    tmp_path, depth, try_passwords, on_load, after_flip
 ):
-    result = _run_app_js(tmp_path, depth, dry_run, False)
+    result = _run_app_js(tmp_path, depth, try_passwords, False)
     assert result["onLoad"] is (on_load == "hidden")
-    assert result["afterDryRunFlipped"] is (after_flip == "hidden")
+    assert result["afterFlip"] is (after_flip == "hidden")
 
 
 def test_password_warning_is_on_the_page_and_hidden_at_first(client):

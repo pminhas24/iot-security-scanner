@@ -20,8 +20,10 @@ _DEFAULTS = {
     "subnet": "",
     "scan_depth": "full",
     "custom_ports": "",
-    # On by default: no login is attempted until the user turns this off.
-    "dry_run": True,
+    # Off by default: no login is attempted until the user turns this on.
+    # Replaces "dry_run", which is ignored: v0.1.0 saved it as false without
+    # being asked, so it does not say that passwords may be tried.
+    "try_passwords": False,
     # On by default: a vulnerability scan that silently skips known CVEs
     # is not what a non-technical user expects. Can be switched off in
     # Settings (it sends service names/versions to nvd.nist.gov).
@@ -77,9 +79,12 @@ def read() -> dict:
     if not isinstance(data, dict):
         raise Damaged(f"{_path()} is damaged")
     settings = {**_DEFAULTS, **{k: v for k, v in data.items() if k in _DEFAULTS}}
-    # Only an explicit false turns dry run off; null, 0 or "false" do not.
-    settings["dry_run"] = settings["dry_run"] is not False
-    ranges = settings["confirmed_ranges"]
+    # Only an explicit true counts; 1 or "true" do not.
+    for name in ("try_passwords", "enable_cve_lookup"):
+        settings[name] = settings[name] is True
+    # Under dry_run the question before a scan did not say that anything is
+    # sent to NVD, so it is asked again.
+    ranges = [] if "dry_run" in data else settings["confirmed_ranges"]
     settings["confirmed_ranges"] = (
         [r for r in ranges if isinstance(r, str)] if isinstance(ranges, list) else [])
     try:

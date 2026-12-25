@@ -1,7 +1,6 @@
 """Found in review of the dashboard program: settings, locks and starting."""
 
 import errno
-import json
 import sys
 import threading
 import time
@@ -72,7 +71,7 @@ def test_unreadable_settings_are_neither_shown_nor_replaced(
 def test_a_damaged_file_can_be_replaced_and_is_kept(client, tmp_path):
     (tmp_path / "config.json").write_text("{oops")
     shown = client.get("/api/settings").json
-    assert "damaged" in shown["warning"] and shown["dry_run"] is True
+    assert "damaged" in shown["warning"] and shown["try_passwords"] is False
     assert client.post("/api/settings", json={"custom_ports": "80"}).status_code == 200
     assert config.load()["custom_ports"] == "80"
     assert (tmp_path / "config.json.damaged").read_text() == "{oops"
@@ -108,11 +107,23 @@ def test_a_range_saved_by_an_older_version_is_asked_about_once(client):
 # --- What the user agreed to is what runs -----------------------------------------
 
 def test_a_scan_that_would_now_test_passwords_is_refused(client):
-    config.save({"dry_run": False, "confirmed_ranges": [RANGE]})
+    config.save({"try_passwords": True, "confirmed_ranges": [RANGE]})
     refused = start(client, scan_type="full", tries_passwords=False)
     assert refused.status_code == 409 and "changed" in refused.json["error"]
-    config.save({"dry_run": True, "confirmed_ranges": [RANGE]})
+    config.save({"try_passwords": False, "confirmed_ranges": [RANGE]})
     assert start(client, scan_type="full", tries_passwords=False).status_code == 200
+
+
+@pytest.mark.parametrize("scan_type, status", [
+    ("full", 409), ("quick", 409), ("discovery", 200)])
+def test_a_scan_that_would_now_contact_nvd_is_refused(client, scan_type, status):
+    config.save({"confirmed_ranges": [RANGE]})
+    reply = start(client, scan_type=scan_type, looks_up_cves=False)
+    assert reply.status_code == status
+    if status == 409:
+        assert "changed" in reply.json["error"] and "nvd.nist.gov" in reply.json["error"]
+        config.save({"enable_cve_lookup": False, "confirmed_ranges": [RANGE]})
+        assert start(client, scan_type=scan_type, looks_up_cves=False).status_code == 200
 
 
 # --- One password test at a time on this computer -----------------------------------
@@ -164,7 +175,7 @@ def test_the_command_line_holds_the_lock_and_gives_it_back(monkeypatch, tmp_path
 
 
 def test_the_dashboard_waits_its_turn_too(client, other_password_scan):
-    config.save({"dry_run": False, "confirmed_ranges": [RANGE]})
+    config.save({"try_passwords": True, "confirmed_ranges": [RANGE]})
     refused = start(client, scan_type="full")
     assert refused.status_code == 409 and "passwords" in refused.json["error"]
     assert start(client, scan_type="quick").status_code == 200
@@ -241,10 +252,10 @@ def test_the_page_sends_what_it_told_the_user(tmp_path):
     from test_dashboard_safety import NODE, _run_app_js
     if NODE is None:
         pytest.skip("Node.js is not installed")
-    for dry_run in (True, False):
-        sent, = _run_app_js(tmp_path, "full", dry_run, True)["bodies"]
-        assert sent["tries_passwords"] is not dry_run
-    assert json.dumps(sent)
+    for tries in (True, False):
+        for cve in (True, False):
+            sent, = _run_app_js(tmp_path, "full", tries, True, cve=cve)["bodies"]
+            assert sent["tries_passwords"] is tries and sent["looks_up_cves"] is cve
 
 
 def test_no_scan_starts_when_the_network_is_not_detected(tmp_path):
@@ -252,13 +263,13 @@ def test_no_scan_starts_when_the_network_is_not_detected(tmp_path):
     from test_dashboard_safety import NODE, _run_app_js
     if NODE is None:
         pytest.skip("Node.js is not installed")
-    result = _run_app_js(tmp_path, "full", False, True, subnet="")
+    result = _run_app_js(tmp_path, "full", True, True, subnet="")
     assert result["asked"] == [] and result["posts"] == []
     assert "could not be detected" in result["error"]
 
 
 def test_a_scan_that_cannot_start_gives_its_locks_back(client, monkeypatch):
-    config.save({"dry_run": False, "confirmed_ranges": [RANGE]})
+    config.save({"try_passwords": True, "confirmed_ranges": [RANGE]})
 
     def refuse(_thread):
         raise RuntimeError("can't start new thread")

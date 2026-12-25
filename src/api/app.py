@@ -284,11 +284,13 @@ def create_app(
             tries_passwords: false if the user was told that this scan
                 tries no passwords. It is refused if the settings say
                 otherwise by now.
+            looks_up_cves: the same for sending the names and versions of
+                the software found to NVD.
             scan_type: "discovery" | "quick" | "full" ("quick" never runs
                 password tests)
 
-        custom_ports and dry_run are read from the saved settings
-        (api.config) at scan start.
+        custom_ports, try_passwords and enable_cve_lookup are read from the
+        saved settings (api.config) at scan start.
 
         Returns immediately; scan runs in background thread.
         """
@@ -336,14 +338,18 @@ def create_app(
                 logger.warning(
                     f"Ignoring invalid custom_ports setting: {raw_ports!r}"
                 )
-        dry_run = saved["dry_run"]
-        enable_cve_lookup = bool(saved.get("enable_cve_lookup", True))
-
-        tries_passwords = scan_type == "full" and not dry_run
+        enable_cve_lookup = saved["enable_cve_lookup"]
+        tries_passwords = scan_type == "full" and saved["try_passwords"]
         if tries_passwords and data.get("tries_passwords") is False:
             return jsonify({"error": (
                 "The settings have changed: this scan would now try default "
                 "passwords. Press Scan My Network again.")}), 409
+        if (scan_type in ("quick", "full") and enable_cve_lookup
+                and data.get("looks_up_cves") is False):
+            return jsonify({"error": (
+                "The settings have changed: this scan would now send the names "
+                "and versions of the software it finds to nvd.nist.gov. Press "
+                "Scan My Network again.")}), 409
 
         # Waits longer than fail_dead_scans() holds the lock.
         lock, passwords = scan_lock(), app_paths.password_lock()
@@ -411,19 +417,16 @@ def create_app(
                     # and version it matches on; without it nothing is found.
                     ps = PortScanner(fingerprint=True)
                     fp_engine = DeviceFingerprinter()
-                    vc_kwargs = {"dry_run": dry_run}
-                    if scan_type == "quick":
-                        vc_kwargs["test_credentials"] = False
-                    # A dry run makes no lookups (the checker skips them),
-                    # so it gets no cache either.
-                    if enable_cve_lookup and not dry_run:
+                    vc_kwargs = {"test_credentials": tries_passwords}
+                    if scan_type == "full":
+                        vc_kwargs["why_no_credentials"] = "turned off in Settings"
+                    if enable_cve_lookup:
                         from scanner.cve_cache import CveCache
                         # Reuse the worker's DB connection for the CVE cache so
                         # repeated scans don't re-query NVD for the same service.
                         vc_kwargs["cve_cache"] = CveCache(db)
                     vc = VulnerabilityChecker(**vc_kwargs)
-                    cve_status = ("skipped (dry run)" if dry_run
-                                  else "on" if enable_cve_lookup
+                    cve_status = ("on" if enable_cve_lookup
                                   else "skipped (turned off in Settings)")
 
                     for i, device in enumerate(devices, 1):

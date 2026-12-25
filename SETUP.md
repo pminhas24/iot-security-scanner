@@ -65,9 +65,9 @@ Click **Settings** in the top-right corner to adjust:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | Subnet | Auto-detected | The network range to scan (e.g. `192.168.1.0/24`). Only private ranges up to /16 are accepted, not addresses on the internet |
-| Scan depth | Full | Full runs all checks; Quick checks ports and known CVEs but never tests passwords |
+| Scan depth | Full | Full runs all checks; Quick never tries passwords, whatever the setting below |
 | Custom ports | — | Override the default port list (comma-separated) |
-| Dry Run | On | Password tests and CVE lookups only run when this is off. While it is on, the password tests are listed but no login is attempted; discovery and port scanning still connect to devices |
+| Try default passwords | Off | A Full scan also tries well-known factory passwords, with at most 3 wrong tries per device. You are asked before every scan that does this. Settings from an older version never turn it on |
 | Check known CVEs | On | Looks up each identified service in the public NVD database. It sends only the product name and version |
 
 ---
@@ -95,7 +95,7 @@ docker compose up --build
 
 ## Data & Privacy
 
-Scan results are stored in a Docker volume on your computer. One thing leaves it: when Dry Run is off and the known-CVE check is on, the name and version of each service found (nothing else) is sent to `services.nvd.nist.gov`. Untick **Check known CVEs** in Settings to switch that off.
+Scan results are stored in a Docker volume on your computer. One thing leaves it: while the known-CVE check is on, which is the default, the name and version of each service found (nothing else) is sent to `services.nvd.nist.gov`. Untick **Check known CVEs** in Settings to switch that off.
 
 To delete all stored data:
 
