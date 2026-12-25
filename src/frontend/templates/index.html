@@ -3,23 +3,28 @@
 {% block title %}Network report | IoT Scanner{% endblock %}
 
 {% block content %}
-{% set summary = report(devices, scan_history, shown_scan, newer_scan) %}
+{% set summary = report(devices, scan_history, shown_scan, newer_scan, newer_devices or []) %}
 {% set scan = summary.scan %}
 
 {% set newer = summary.newer %}
+{% set shown = 'the last scan, which was stopped early' if scan and scan.status == 'incomplete' else 'the last completed scan' %}
 {% if newer and newer.status == 'running' %}
-  <p class="lead" role="status">A new scan is running. Until it finishes, this page shows the results of the last completed one.</p>
+  <p class="lead" role="status">A new scan is running. Until it finishes, this page shows the results of {{ shown }}.</p>
 {% elif newer and newer.status == 'failed' %}
   <p class="warning" role="status">
     <strong>The latest scan did not finish.</strong>
     {% if newer.progress %}The scanner reported: {{ newer.progress }}.{% endif %}
-    This page shows the last completed scan.
+    This page shows {{ shown }}.
   </p>
 {% elif newer and newer.status == 'incomplete' %}
   <p class="warning" role="status">
     <strong>The latest scan was stopped before it finished.</strong>
-    This page shows the last completed scan. For a device that was checked
-    before the stop, its own page shows the newer result.
+    {% if summary.newer_urgent %}
+    It found problems that need attention now on
+    {% for d in summary.newer_urgent %}<a href="/device/{{ d.ip_address }}">{{ d.hostname or d.ip_address }}</a>{{ ', ' if not loop.last }}{% endfor %}.
+    {% endif %}
+    The list below is from the last completed scan. For a device that was
+    checked before the stop, its own page shows the newer result.
   </p>
 {% endif %}
 {% if error %}

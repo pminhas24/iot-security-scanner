@@ -269,8 +269,7 @@ def main() -> None:
                 results = [DeviceScanResult(device=d) for d in nd.found_so_far]
             for r in results:
                 if args.vuln_check and r.vulnerability_report is None:
-                    r.errors.append(
-                        "the scan was stopped before this device was checked")
+                    r.stopped = True
             if not results:
                 print("Scan cancelled before any device was found; "
                       "nothing was saved.")
@@ -464,13 +463,18 @@ def _run_steps(
                 for i, r in enumerate(results, 1):
                     print(f"  [{i}/{len(results)}] Checking "
                           f"{r.device.ip_address}...")
-                    r.vulnerability_report = r.attempt(
-                        "vulnerability check",
-                        lambda: vuln_checker.check(
-                            r.device,
-                            port_scan=r.port_scan,
-                            fingerprint=r.fingerprint,
-                        ))
+                    try:
+                        r.vulnerability_report = r.attempt(
+                            "vulnerability check",
+                            lambda: vuln_checker.check(
+                                r.device,
+                                port_scan=r.port_scan,
+                                fingerprint=r.fingerprint,
+                            ))
+                    except KeyboardInterrupt:
+                        r.vulnerability_report = vuln_checker.interrupted
+                        r.stopped = True
+                        raise
             finally:
                 if cve_db is not None:
                     cve_db.disconnect()
@@ -638,6 +642,8 @@ def _print_results(
             _show(f"  Risk Score: {vr.risk_score}/100 ({vr.risk_level.upper()})")
             for error in r.errors:
                 _show(f"  Check failed: {error}")
+            if r.stopped:
+                _show("  The scan was stopped before all checks were done")
         if cve_status != "off":
             _show(f"  {r.password_check}")
             _show(f"  {cve_check_line(r, cve_status)}")
@@ -671,8 +677,9 @@ def _save_json(
         if incomplete:
             entry["scan_incomplete"] = True
         data.append(entry)
+    text = json.dumps(data, indent=2)  # before an older file is emptied
     with open(output_path, "w") as f:
-        json.dump(data, f, indent=2)
+        f.write(text)
     print(f"[+] Results saved to {output_path}")
 
 

@@ -40,6 +40,8 @@ def cve_check_line(result: DeviceScanResult, cve_status: str) -> str:
     """
     if cve_status != "on":
         return f"CVE check: {cve_status}"
+    if result.stopped:
+        return "CVE check: not finished - the scan was stopped"
     identified, matches, unavailable, possible = cve_counts(result)
     listed = f"may be affected by {matches} CVE(s)"
     if possible:

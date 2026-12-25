@@ -60,6 +60,17 @@ def test_a_port_is_only_played_down_on_a_confident_guess(confidence, severity):
     ("Johns-iPhone", "phone"), ("Galaxy-S23", "phone"), ("DESKTOP-7GH2K", "computer"),
     ("MacBookPro", "computer"), ("raspberrypi", "computer"), ("SonosZP", "smart_speaker"),
     ("nas", "network_storage"), ("DiskStation", "network_storage"),
+    ("LivingRoomCam", "camera"), ("WyzeCamV3", "camera"), ("IPCamera", "camera"),
+    ("GoogleHomeMini", "smart_speaker"), ("HomePodMini", "smart_speaker"),
+    ("ChromecastUltra", "media_player"), ("SynologyNAS", "network_storage"),
+    ("SmartThingsHub", "smart_home_hub"), ("hubv3-3041", "smart_home_hub"),
+    ("GalaxyS23", "phone"), ("HPLaserJet400", "printer"), ("EPSONET2750", "printer"),
+    ("CameronLaptop", "computer"), ("NasserPC", "unknown"),
+    # What routers call themselves.
+    ("www.routerlogin.net", "router"), ("tplinkwifi.net", "router"),
+    ("tplinkrepeater.net", "router"), ("linksyssmartwifi.com", "router"),
+    ("asusrouter.com", "router"), ("dlinkrouter.local", "router"),
+    ("myrouter.local", "router"),
     ("Roku3", "media_player"), ("hue-bridge", "smart_home_hub"),
 ])
 def test_names_are_matched_as_whole_words(hostname, kind):
@@ -260,3 +271,120 @@ def test_the_scan_depth_choices_fit_on_a_phone(dashboard):
     choices = re.findall(r'<option value="(?:full|quick)">(.*?)</option>', page)
     assert len(choices) == 2 and all(len(c) <= 28 for c in choices)
     assert "no password tests" in page or "tries no passwords" in page
+
+
+# --- Found in review ---------------------------------------------------------------------
+
+def test_a_stopped_scan_that_found_something_urgent_is_not_hidden(dashboard):
+    db, client = dashboard
+    db.save_scan("x", "full", [rated(IPS[0], "low"), rated(IPS[1], "low")])
+    db.save_scan("x", "full", [rated(IPS[0], "critical"), rated(IPS[1], "low"),
+                               rated(IPS[2], "high")], incomplete=True)
+    page = text_of(client, "/")
+    assert "Nothing needs urgent attention" not in page
+    warning = page[page.index("stopped before it finished"):page.index("<h1>")]
+    assert f"/device/{IPS[0]}" in warning and f"/device/{IPS[2]}" in warning
+    assert f"/device/{IPS[1]}" not in warning
+
+
+def test_the_page_does_not_call_a_stopped_scan_completed(dashboard):
+    db, client = dashboard
+    db.save_scan("x", "full", [rated(IPS[0], "low")], incomplete=True)
+    db.fail_scan(db.create_scan("x", "full"), "e")
+    page = text_of(client, "/")
+    assert "did not finish" in page and "last completed" not in page
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_ctrl_c_during_a_check_keeps_its_findings(monkeypatch, tmp_path, capsys, accepted):
+    from scanner.models import CredentialCheck, VulnerabilityDetail
+    ip = IPS[0]
+
+    def ssh(self, ip_address, port):
+        self._credential_checks.append(CredentialCheck(
+            "SSH", port, "found" if accepted else "tested", 3, 3))
+        return [VulnerabilityDetail("default_credentials", Severity.CRITICAL,
+                                    "admin/admin accepted")] if accepted else []
+
+    def stop(*_args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(NetworkDiscovery, "discover_hosts",
+                        lambda *_a, **_kw: [DiscoveredDevice(ip, state="up")])
+    monkeypatch.setattr(PortScanner, "scan_device", lambda *_a, **_kw: PortScanResult(
+        ip, open_ports=[PortInfo(port=22, service="ssh", product="OpenSSH", version="8")]))
+    monkeypatch.setattr(VulnerabilityChecker, "_test_ssh_credentials", ssh)
+    monkeypatch.setattr(VulnerabilityChecker, "_lookup_cves", stop)
+    out = tmp_path / "o.json"
+    monkeypatch.setattr(sys, "argv", ["iot-scanner", "-r", "10.0.0.0/30", "-p",
+                                      "--vuln-check", "-o", str(out)])
+    with pytest.raises(SystemExit) as stopped:
+        cli.main()
+    assert stopped.value.code == 130
+    device, = json.loads(out.read_text())
+    assert device["risk_level"] == ("high" if accepted else "not_assessed")
+    assert device["check_stopped"] is True
+    assert ("ACCEPTED" if accepted else "all 3 default passwords refused") in (
+        device["password_check"])
+    assert "stopped" in device["cve_check"] and "no known" not in device["cve_check"]
+    if accepted:
+        assert "admin/admin accepted" in capsys.readouterr().out
+    else:
+        assert "stopped" in device["not_assessed_reason"]
+        assert "failed" not in device["not_assessed_reason"]
+
+
+def test_ctrl_c_between_two_logins_says_that_some_were_tried(monkeypatch):
+    from scanner.vulnerability_checker import LoginResult
+    replies = [LoginResult.REFUSED, KeyboardInterrupt()]
+
+    def login(_user, _password):
+        reply = replies.pop(0)
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    checker = VulnerabilityChecker(attempt_delay=0)
+    monkeypatch.setattr(checker, "_test_ssh_credentials", lambda ip, port: [
+        checker._test_logins(ip, port, "SSH", login, control_first=False)])
+    with pytest.raises(KeyboardInterrupt):
+        checker.check(DiscoveredDevice(IPS[0], state="up"),
+                      PortScanResult(IPS[0], open_ports=[PortInfo(port=22)]))
+    line = checker.interrupted.password_check
+    assert "1 of 3 default passwords refused" in line and "stopped" in line
+
+
+def test_ctrl_c_keeps_the_ports_of_a_single_device(monkeypatch, capsys):
+    from scanner.tcp_probe import ProbeResult
+
+    def probe(_ip, port, _timeout):
+        if port == NetworkDiscovery.IOT_PORTS[2]:
+            raise KeyboardInterrupt
+        return ProbeResult.OPEN
+
+    nd = NetworkDiscovery(probe=probe)
+    monkeypatch.setattr(nd, "_resolve_hostname", lambda _ip: "")
+    with pytest.raises(KeyboardInterrupt):
+        nd.scan_device(IPS[0])
+    device, = nd.found_so_far
+    assert [p["port"] for p in device.open_ports] == NetworkDiscovery.IOT_PORTS[:2]
+
+
+def test_the_web_server_log_stays_readable(capsys, monkeypatch):
+    monkeypatch.setattr(logging.getLogger(), "handlers", [])
+    setup_logging()
+    logging.getLogger("werkzeug").warning(" * Running\n * \x1b[33mPress CTRL+C\x1b[0m")
+    logging.getLogger("scanner").warning("\x1b[31mred\x1b[0m")
+    err = capsys.readouterr().err
+    assert " * Running\n * \x1b[33mPress" in err
+    assert err.rstrip().endswith("- red")
+
+
+def test_a_results_file_is_only_replaced_by_a_whole_one(monkeypatch, tmp_path):
+    old = tmp_path / "o.json"
+    old.write_text("[]")
+    second = evil_result()
+    monkeypatch.setattr(type(second), "to_dict", lambda self: {"x": object()})
+    with pytest.raises(TypeError):
+        cli._save_json([second], str(old))
+    assert old.read_text() == "[]"

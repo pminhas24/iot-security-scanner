@@ -156,6 +156,9 @@ def create_app(
             scan_history = db.get_scan_history(limit=5)
             shown_scan = db.get_latest_scan()
             newer_scan = db.get_unfinished_scan()
+            newer_devices = (
+                db.get_all_devices(newer_scan["scan_id"])
+                if newer_scan and newer_scan["status"] == "incomplete" else [])
             db.disconnect()
             return render_template(
                 "index.html",
@@ -164,6 +167,7 @@ def create_app(
                 scan_history=scan_history,
                 shown_scan=shown_scan,
                 newer_scan=newer_scan,
+                newer_devices=newer_devices,
             )
         except Exception as e:
             logger.error(f"Dashboard error: {e}")

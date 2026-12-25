@@ -249,6 +249,8 @@ class DeviceScanResult:
     errors: list[str] = field(default_factory=list)
     # One line saying what the CVE check did; see cve_status.
     cve_check: str = ""
+    # The scan was stopped before all checks on this device were done.
+    stopped: bool = False
 
     def attempt(self, step: str, action: Callable[[], T]) -> Optional[T]:
         """
@@ -266,7 +268,8 @@ class DeviceScanResult:
     def risk_level(self) -> str:
         """The device's rating, "not_assessed" if it was never checked."""
         report = self.vulnerability_report
-        if report is None or (report.risk_level == "low" and self.errors):
+        if report is None or (
+                report.risk_level == "low" and (self.errors or self.stopped)):
             return NOT_ASSESSED
         return report.risk_level
 
@@ -275,6 +278,8 @@ class DeviceScanResult:
         """Why there is no rating, or "" if there is one."""
         if self.risk_level != NOT_ASSESSED:
             return ""
+        if self.stopped:
+            return "the scan was stopped before this device was fully checked"
         if self.errors:
             return f"Check failed: {'; '.join(self.errors)}"
         report = self.vulnerability_report
@@ -294,6 +299,8 @@ class DeviceScanResult:
             result["not_assessed_reason"] = self.not_assessed_reason
         if self.errors:
             result["errors"] = self.errors
+        if self.stopped:
+            result["check_stopped"] = True
         if self.port_scan:
             result["port_scan"] = self.port_scan.to_dict()
         if self.fingerprint:

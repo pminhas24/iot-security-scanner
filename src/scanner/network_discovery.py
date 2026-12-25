@@ -16,6 +16,7 @@ download-and-double-click app.
 
 import ipaddress
 import logging
+import re
 import socket
 from collections import Counter, deque
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -270,7 +271,15 @@ class NetworkDiscovery:
             f"{','.join(str(p) for p in ports)}"
         )
 
-        open_ports = self._scan_ports(ip_address, ports)
+        open_ports: list[dict] = []
+        try:
+            for port in ports:
+                open_ports += self._scan_ports(ip_address, [port])
+        except KeyboardInterrupt:
+            if open_ports:
+                self.found_so_far = [DiscoveredDevice(
+                    ip_address, state="up", open_ports=open_ports)]
+            raise
         answered = bool(open_ports) or self._is_host_alive(ip_address)
         # Read last: the probes above are what fill the table.
         mac = self._neighbours().get(ip_address, "")
@@ -495,12 +504,14 @@ def plain(text: object) -> str:
     Devices choose their own names, and could otherwise move the cursor,
     change the window or write lines that look like the scanner's own (#54).
     """
-    return "".join(c if c.isprintable() else " " for c in str(text))
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(text))  # colours and such
+    return "".join(c if c.isprintable() else " " for c in text)
 
 
 class _PlainFormatter(logging.Formatter):
     def formatMessage(self, record: logging.LogRecord) -> str:
-        record.message = plain(record.message)
+        if record.name != "werkzeug":  # the web server escapes its own
+            record.message = plain(record.message)
         return super().formatMessage(record)
 
 
@@ -586,11 +597,11 @@ if __name__ == "__main__":
         # Display results
         print(f"\nFound {len(devices)} device(s):\n")
         for device in devices:
-            print(f"  IP: {device.ip_address}")
-            print(f"  Hostname: {device.hostname or 'N/A'}")
-            print(f"  MAC: {device.mac_address or 'N/A'}")
-            print(f"  Vendor: {device.vendor or 'N/A'}")
-            print(f"  State: {device.state}")
+            print(plain(f"  IP: {device.ip_address}"))
+            print(plain(f"  Hostname: {device.hostname or 'N/A'}"))
+            print(plain(f"  MAC: {device.mac_address or 'N/A'}"))
+            print(plain(f"  Vendor: {device.vendor or 'N/A'}"))
+            print(plain(f"  State: {device.state}"))
             if device.open_ports:
                 print("  Open Ports:")
                 for port in device.open_ports:

@@ -281,8 +281,11 @@ class DeviceFingerprinter:
         best_match = None
         best_confidence = 0.0
 
+        # "FrontDoorCam" is three words, but "iPhone" is one: look in both.
+        words = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", hostname)
         for pattern, (device_type, confidence) in HOSTNAME_PATTERNS.items():
-            if re.search(rf"(?<![a-z])({pattern})(?![a-z])", hostname, re.I):
+            if re.search(rf"(?<![a-z])({pattern})(?![a-z])",
+                         f"{hostname} {words}", re.I):
                 if confidence > best_confidence:
                     best_match = (device_type, confidence)
                     best_confidence = confidence

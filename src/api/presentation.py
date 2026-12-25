@@ -9,7 +9,7 @@ call things and what they show first.
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Sequence
 
 from flask import Flask
 
@@ -300,7 +300,7 @@ def not_checked(device: dict) -> list[dict]:
     elif ports - listed:
         gaps.append(_status_line(password))
     cve = device.get("cve_check") or ""
-    if any(sign in cve for sign in ("skipped", "not run", "NOT checked")):
+    if any(sign in cve for sign in ("skipped", "not run", "NOT checked", "not finished")):
         gaps.append(_status_line(cve))
     return gaps
 
@@ -335,6 +335,7 @@ def report(
     scan_history: list[dict],
     shown_scan: Optional[dict] = None,
     newer_scan: Optional[dict] = None,
+    newer_devices: Sequence[dict] = (),
 ) -> dict:
     """
     The opening summary.
@@ -345,12 +346,14 @@ def report(
         shown_scan: The latest scan that finished. It can be older than
             everything in scan_history.
         newer_scan: A running scan, or a later one that failed or was stopped.
+        newer_devices: The devices of newer_scan, if it was stopped.
 
     Returns a dict with:
         state: "results", or why there are none: "none" (never scanned),
             "running", "failed" or "empty" (finished, nothing found).
         scan: the scan the state is about, or None.
         newer: a later scan that is running, failed or stopped, or None.
+        newer_urgent: devices that newer found to be at critical or high risk.
         headline: the opening sentences, for the "results" state.
         notes: further sentences for that state.
     """
@@ -359,13 +362,15 @@ def report(
     newer = (newer_scan if shown_scan and newer_scan
              and newer_scan["scan_id"] != shown_scan["scan_id"] else None)
     stopped = bool(scan) and scan.get("status") == "incomplete"
+    newer_urgent = [d for d in newer_devices
+                    if newer and d.get("risk_level") in ("critical", "high")]
     if not devices:
         state = "none"
         if scan:
             state = {"running": "running", "failed": "failed"}.get(
                 scan.get("status") or "", "empty")
         return {"state": state, "scan": scan, "newer": newer,
-                "headline": [], "notes": []}
+                "newer_urgent": newer_urgent, "headline": [], "notes": []}
 
     levels = [str(d.get("risk_level") or "not_assessed").lower() for d in devices]
     unknown = levels.count("not_assessed")
@@ -381,6 +386,10 @@ def report(
                      "scan to check them.")
     elif urgent:
         verdict = f"{urgent} {'needs' if urgent == 1 else 'need'} attention now."
+    elif newer_urgent:
+        verdict = (f"A newer scan, stopped early, found "
+                   f"{_plural(len(newer_urgent), 'device')} that "
+                   f"{'needs' if len(newer_urgent) == 1 else 'need'} attention now.")
     elif unknown == len(devices):
         verdict = "None could be assessed."
     elif unknown:
@@ -437,6 +446,7 @@ def report(
         "state": "results",
         "scan": scan,
         "newer": newer,
+        "newer_urgent": newer_urgent,
         "headline": [f"{_plural(len(devices), 'device')} found.", verdict],
         "notes": notes,
     }
