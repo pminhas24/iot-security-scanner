@@ -465,7 +465,13 @@ def create_app(
                 passwords.release()
                 lock.release()
 
-        threading.Thread(target=run_scan, name="scan", daemon=True).start()
+        try:
+            threading.Thread(target=run_scan, name="scan", daemon=True).start()
+        except Exception as e:
+            passwords.release()
+            lock.release()  # the scan's record is marked as failed by get_db()
+            logger.error(f"Could not start the scan: {e}")
+            return jsonify({"error": f"The scan could not start: {e}"}), 500
 
         return jsonify({
             "status": "started",

@@ -128,7 +128,11 @@ def save_form(form: dict) -> None:
         except Damaged:
             confirmed = []
             path = _path()
-            shutil.copyfile(path, path.with_name(path.name + ".damaged"))
+            copy_to, number = path.with_name(path.name + ".damaged"), 1
+            while copy_to.exists():
+                number += 1
+                copy_to = path.with_name(f"{path.name}.damaged-{number}")
+            shutil.copyfile(path, copy_to)
         save({**form, "confirmed_ranges": confirmed})
 
 

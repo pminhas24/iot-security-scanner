@@ -153,14 +153,19 @@ async function startScan() {
   try {
     const settings = await _getJson('/api/settings');
     const range = settings.subnet || (await _getJson('/api/network/detect')).subnet;
+    // Without a range there is nothing to ask about, and so no scan.
+    if (!range) {
+      throw new Error('Your network could not be detected. Check that this ' +
+        'computer is connected, or enter the range in Settings.');
+    }
     const tries = _triesPasswords(settings.scan_depth, settings.dry_run);
     const scan = {
       scan_type: settings.scan_depth || 'full',
-      network_range: range || null,
+      network_range: range,
       tries_passwords: tries,  // what the user is told; the server compares
     };
     const confirmed = (settings.confirmed_ranges || []).includes(range);
-    if (range && (tries || !confirmed)) {
+    if (tries || !confirmed) {
       button.disabled = false;
       _askFirst(scan, tries, !confirmed);
     } else {

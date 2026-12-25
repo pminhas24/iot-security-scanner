@@ -426,18 +426,19 @@ const warningHidden = () =>
     if (answer) context.confirmScan({ preventDefault() {} }); else context.cancelScan();
     await settle();
   }
-  console.log(JSON.stringify({ asked, posts, bodies, onLoad, afterDryRunFlipped }));
+  const error = element('scan-error').textContent;
+  console.log(JSON.stringify({ asked, posts, bodies, error, onLoad, afterDryRunFlipped }));
 })();
 """
 
 
 def _run_app_js(tmp_path: Path, depth: str, dry_run: bool, answer: bool,
-                confirmed: tuple = ()) -> dict:
+                confirmed: tuple = (), subnet: str = "10.0.0.0/24") -> dict:
     harness = tmp_path / "harness.js"
     harness.write_text(APP_JS_HARNESS, encoding="utf-8")
     script = ROOT / "src" / "frontend" / "static" / "app.js"
     state = {"answer": answer, "settings": {
-        "subnet": "10.0.0.0/24", "scan_depth": depth, "dry_run": dry_run,
+        "subnet": subnet, "scan_depth": depth, "dry_run": dry_run,
         "confirmed_ranges": confirmed,
     }}
     done = subprocess.run(

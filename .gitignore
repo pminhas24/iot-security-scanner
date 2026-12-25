@@ -49,6 +49,7 @@ scripts/*.generated.wsb
 
 # Runtime/cache data
 data/
+*.scan-lock
 
 # AI tooling (don't expose workflow)
 .superpowers/

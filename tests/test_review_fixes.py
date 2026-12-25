@@ -245,3 +245,39 @@ def test_the_page_sends_what_it_told_the_user(tmp_path):
         sent, = _run_app_js(tmp_path, "full", dry_run, True)["bodies"]
         assert sent["tries_passwords"] is not dry_run
     assert json.dumps(sent)
+
+
+def test_no_scan_starts_when_the_network_is_not_detected(tmp_path):
+    """There is nothing to ask the user about, so there is no scan either."""
+    from test_dashboard_safety import NODE, _run_app_js
+    if NODE is None:
+        pytest.skip("Node.js is not installed")
+    result = _run_app_js(tmp_path, "full", False, True, subnet="")
+    assert result["asked"] == [] and result["posts"] == []
+    assert "could not be detected" in result["error"]
+
+
+def test_a_scan_that_cannot_start_gives_its_locks_back(client, monkeypatch):
+    config.save({"dry_run": False, "confirmed_ranges": [RANGE]})
+
+    def refuse(_thread):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(threading.Thread, "start", refuse)
+        reply = start(client, scan_type="full")
+    assert reply.status_code == 500 and "can't start" in reply.json["error"]
+    state = client.get("/api/scan/status").json
+    assert not state["running"] and state["status"] == "failed"
+    lock = app_paths.password_lock()
+    assert lock.acquire()
+    lock.release()
+    assert start(client, scan_type="full").status_code == 200
+
+
+def test_every_damaged_settings_file_is_kept(client, tmp_path):
+    for broken in ("{one", "{two"):
+        (tmp_path / "config.json").write_text(broken)
+        config.save_form({"custom_ports": "80"})
+    kept = {p.read_text() for p in tmp_path.glob("config.json.damaged*")}
+    assert kept == {"{one", "{two"}
