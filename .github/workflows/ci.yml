@@ -38,3 +38,56 @@ jobs:
 
       - name: Lint
         run: python -m flake8 src/ tests/ --max-line-length=100
+
+  # Runs the real image on demo data. It never starts a scan.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check the compose file
+        run: docker compose config --quiet
+
+      - name: Build the image
+        run: docker build -t iot-scanner .
+
+      - name: Create demo data
+        run: |
+          mkdir demo && chmod 777 demo
+          python3 -c "import dev_run; dev_run.seed_demo_data('demo/iot_scanner.db')"
+          chmod 666 demo/iot_scanner.db
+
+      # Host networking, as in docker-compose.yml: the app listens on
+      # 127.0.0.1 only.
+      - name: Start a container
+        run: docker run -d --name scanner --network host -v "$PWD/demo:/data" iot-scanner
+
+      - name: Check that the dashboard answers
+        run: |
+          set -euo pipefail
+          url=http://127.0.0.1:5000
+          curl --silent --show-error --fail --retry 30 --retry-delay 1 \
+            --retry-all-errors --output index.html "$url/"
+          grep -q ipcam-front-door index.html
+          curl -sSf "$url/device/192.168.1.42" | grep -q "What to do"
+          curl -sSf "$url/static/app.css" > /dev/null
+          curl -sSf "$url/api/risk-summary" | python3 -c \
+            'import json, sys; assert json.load(sys.stdin)["critical"] == 1'
+
+          echo "Settings can be saved and are kept:"
+          curl -sSf -H 'Content-Type: application/json' \
+            -d '{"custom_ports": "80,443"}' "$url/api/settings"
+          curl -sSf "$url/api/settings" | grep -q '80,443'
+
+          echo "A foreign Host header is refused:"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' "$url/")" = 403
+
+          echo "Not root, and every scanner module loads:"
+          test "$(docker exec scanner id -un)" = scanner
+          docker exec scanner python -c \
+            "import cli, paramiko, scanner.vulnerability_checker, scanner.device_fingerprinting"
+
+      - name: Show the container's log
+        if: always()
+        run: docker logs scanner

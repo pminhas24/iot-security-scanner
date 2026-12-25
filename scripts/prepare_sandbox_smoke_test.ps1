@@ -58,6 +58,20 @@ if %ERRORLEVEL% EQU 0 (
 )
 echo Confirmed: no python on PATH inside sandbox >> %OUT%\RESULT.txt
 
+rem A dry run never loads the SSH library (#22), so prove here that the exe can.
+%EXE% --self-test > %OUT%\self-test.txt 2>&1
+set SELFTEST=%ERRORLEVEL%
+type %OUT%\self-test.txt >> %OUT%\RESULT.txt
+if %SELFTEST% NEQ 0 (
+    echo FAIL: --self-test exited nonzero, a bundled library does not load >> %OUT%\RESULT.txt
+    exit /b 1
+)
+findstr /C:"Self-test passed" %OUT%\self-test.txt >nul
+if %ERRORLEVEL% NEQ 0 (
+    echo FAIL: --self-test did not report success >> %OUT%\RESULT.txt
+    exit /b 1
+)
+
 %EXE% -t 127.0.0.1 -p --vuln-check --dry-run -o %OUT%\scan-result.json >> %OUT%\RESULT.txt 2>&1
 set EXITCODE=%ERRORLEVEL%
 echo exe exit code: %EXITCODE% >> %OUT%\RESULT.txt

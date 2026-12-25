@@ -4,8 +4,15 @@ function toggleSettings() {
   const open = !panel.classList.contains('hidden');
   document.getElementById('settings-btn').setAttribute('aria-expanded', String(open));
   if (open) {
+    _showSettingsError('');
     _loadSettings();
   }
+}
+
+function _showSettingsError(message) {
+  const line = document.getElementById('settings-error');
+  line.textContent = message;
+  line.classList.toggle('hidden', !message);
 }
 
 // Clicking anywhere on a device's row opens it. Its link handles itself, so
@@ -41,9 +48,19 @@ function _updatePasswordWarning() {
   document.getElementById(id).addEventListener('change', _updatePasswordWarning);
 });
 
+// Until the saved settings are in the form, saving it would replace them with
+// the page's own defaults.
+let _settingsLoaded = false;
+const SETTINGS_NOT_LOADED = 'Your saved settings could not be loaded, so they ' +
+  'cannot be changed now. Close Settings and open it again.';
+
 function _loadSettings() {
+  _settingsLoaded = false;
   fetch('/api/settings')
-    .then(r => r.json())
+    .then(r => {
+      if (!r.ok) throw new Error(`error ${r.status}`);
+      return r.json();
+    })
     .then(s => {
       document.getElementById('setting-subnet').value = s.subnet || '';
       document.getElementById('setting-depth').value = s.scan_depth || 'full';
@@ -51,18 +68,26 @@ function _loadSettings() {
       document.getElementById('setting-dryrun').checked = !!s.dry_run;
       document.getElementById('setting-cve').checked = !!s.enable_cve_lookup;
       _updatePasswordWarning();
+      _settingsLoaded = true;
+      _showSettingsError('');
       if (!s.subnet) {
         fetch('/api/network/detect')
           .then(r => r.json())
           .then(d => {
             if (d.subnet) document.getElementById('setting-subnet').value = d.subnet;
-          });
+          })
+          .catch(() => {});  // only a suggestion
       }
-    });
+    })
+    .catch(() => _showSettingsError(SETTINGS_NOT_LOADED));
 }
 
 function saveSettings(e) {
   e.preventDefault();
+  if (!_settingsLoaded) {
+    _showSettingsError(SETTINGS_NOT_LOADED);
+    return;
+  }
   const settings = {
     subnet: document.getElementById('setting-subnet').value.trim(),
     scan_depth: document.getElementById('setting-depth').value,
@@ -74,11 +99,21 @@ function saveSettings(e) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings),
-  }).then(() => {
+  }).then(async response => {
+    if (!response.ok) {
+      const reply = await response.json().catch(() => ({}));
+      throw new Error(reply.error || `the scanner answered with error ${response.status}`);
+    }
+    _showSettingsError('');
     document.getElementById('settings-panel').classList.add('hidden');
     const button = document.getElementById('settings-btn');
     button.setAttribute('aria-expanded', 'false');
     button.focus();
+  }).catch(error => {
+    // fetch itself only fails when there was no answer at all.
+    const reason = error.name === 'TypeError'
+      ? 'the scanner did not answer. Is it still running?' : error.message;
+    _showSettingsError(`Your settings were not saved: ${reason}`);
   });
 }
 

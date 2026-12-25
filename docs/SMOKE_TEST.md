@@ -212,7 +212,8 @@ All of these must be true:
 - [ ] At least one device lists `Open Ports`. A home router almost always shows
   `80/tcp` or `443/tcp`.
 - [ ] Each device shows a line like `Risk Score: 16/100 (LOW)`, followed by
-  `CVE check: skipped (dry run)`.
+  `Password check: skipped (dry run)` and `CVE check: skipped (dry run)`. A
+  device that could not be checked shows `Risk Score: NOT ASSESSED` and why.
 - [ ] A device with port 22, 23, 80, 8080 or 8443 open shows a line containing
   `[DRY RUN] Would test`.
 - [ ] The output ends with a box containing `Scan completed in` and
@@ -228,7 +229,8 @@ All of these must be true:
 
 These are **normal and not failures**:
 
-- `MAC: N/A` and `Vendor: N/A` on every device. This release cannot read them.
+- `MAC: N/A` and `Vendor: N/A` for this computer itself and for devices on another subnet, and
+  `Vendor: N/A` for phones and laptops that use a random MAC address.
 - `Hostname: N/A` on some devices.
 - `Device Type: unknown` on some devices.
 - Fewer devices than you own. Phones, some smart plugs and anything asleep do
@@ -248,9 +250,10 @@ These **are failures**:
 - The window closing or hanging with no output for more than 30 minutes.
 
 - [ ] **4.4** Run one **real** SSH password check. This step is required: it is
-  the only step that proves the exe's bundled SSH library (paramiko) works on a
-  clean machine. Every other run in this checklist is a dry run, and a dry run
-  never loads it.
+  the only step that proves the exe's SSH check works against a real device.
+  The dry runs never log in. The scripts also run
+  `iot-scanner.exe --self-test`, which proves that the SSH library loads, but
+  it opens no connection and does not replace this step.
 
   Pick one device **you own** that has SSH switched on — in the output of step
   4.2 it shows `22/tcp` under `Open Ports` (often a NAS, a Raspberry Pi, or a
@@ -263,8 +266,8 @@ These **are failures**:
 
   Be aware of what this does: it attempts logins on that device using
   well-known default passwords such as `admin`/`admin`, a couple of seconds
-  apart, and stops after 3 failures in a row. The device may log the attempts.
-  The `-v` flag makes the output long and it shows the passwords being tried;
+  apart, and stops after 3 failed logins on the device. The device may log the attempts.
+  The `-v` flag makes the output long and it shows the user names being tried;
   that is expected. Because this is not a dry run, it also looks the device's
   SSH software up in the NVD vulnerability database, which sends that software's
   name and version (nothing else) to `services.nvd.nist.gov`. That lookup is on
@@ -293,7 +296,9 @@ These **are failures**:
 
   **Fail — any one of these:**
 
-  - The line `[!] Vulnerability checker not yet available (Phase 4)`.
+  - A line starting `[!] Vulnerability checks could not run`, or
+    `Risk Score: NOT ASSESSED` with `SSH password check on port 22 could not
+    run`.
   - `No module named ...` or `DLL load failed` anywhere in the output.
   - The program stops with a `Traceback` and never prints
     `[+] Vulnerability checks complete`.
@@ -352,7 +357,7 @@ These **are failures**:
   |---|---|---|
   | `CVE check: INCOMPLETE - lookup unavailable ...` and a line starting `[INFO] cve_lookup_unavailable` | The exe identified the service but could not get an answer from NVD. The reason is in the brackets on that line: `could not reach NVD` or `NVD request timed out` (no internet, or a firewall), `NVD rate limit reached` (wait a minute and retry), or `NVD returned ...` (a problem at NVD's end). A fuller reason is in a log line earlier in the output that contains `NVD query failed`. | **Not a pass.** Fix the connection and repeat. If it still fails with a working internet connection, record it as a failure with the exact reason and the `NVD query failed` log line; if that log line mentions a certificate or SSL, it is a build problem. |
   | `CVE check: 1 service(s) checked, no known CVEs found` | The lookup worked but returned nothing for a version NVD is known to list. | **Failure.** Record the full output. |
-  | `CVE check: no service version identified ...` and no `Apache 2.4.49` under `Open Ports` | The exe did not read the helper's banner. Check the helper window is still running and shows `connection N answered`. | Repeat; a failure if the helper is running. |
+  | `CVE check: 1 open port(s) not identified, so NOT checked` and no `Apache 2.4.49` under `Open Ports` | The exe did not read the helper's banner. Check the helper window is still running and shows `connection N answered`. | Repeat; a failure if the helper is running. |
   | `Open Ports` is missing entirely | The helper is not running, or another program is using port 8022. | Restart the helper and repeat. |
 
   This is the difference to remember when reading any scan: **"no known CVEs
@@ -377,7 +382,7 @@ These **are failures**:
     Linux machine or Raspberry Pi: the device may already be patched.
   - `... checked, no known CVEs found` is **not** a failure; it is normal for
     up-to-date software.
-  - `no service version identified ...` is also normal for devices that do not
+  - `N open port(s) not identified, so NOT checked` is also normal for devices that do not
     announce what they run.
   - `INCOMPLETE - lookup unavailable ...` on a machine where step 4.5 passed
     means NVD was busy; it is not a failure of the exe.
@@ -396,7 +401,7 @@ These **are failures**:
 
 - [ ] **4.8** (Optional) Confirm the dashboard is correctly absent:
   `.\iot-scanner.exe --web` should print
-  `Error: Web dashboard module not yet available` and return to the prompt.
+  `Error: the web dashboard could not start: ...` and return to the prompt.
 
 ---
 
@@ -408,7 +413,7 @@ These **are failures**:
   antivirus window helps.
 
   ```text
-  Smoke test for v0.1.0
+  Smoke test for v0.1.1
   Date:
   Build hash (SHA-256):
   Clean machine: Windows Sandbox / second PC (Windows version: )

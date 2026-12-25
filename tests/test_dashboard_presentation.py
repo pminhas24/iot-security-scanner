@@ -170,11 +170,11 @@ def test_checks_that_did_not_run_are_not_listed_as_fixes():
 
 
 def test_port_risk_matches_the_finding_not_the_raw_port_table():
-    """Telnet's table rating is critical, but on a router it is downgraded."""
-    port = {"port": 23, "severity": "critical"}
-    found = {"vulnerabilities": [_finding("dangerous_port", "high", 23)]}
-    assert presentation.port_risk(found, port) == ("high", "")
-    assert presentation.port_risk({"vulnerabilities": []}, port) == ("critical", "")
+    """RTSP's table rating is high, but on a camera it is downgraded."""
+    port = {"port": 554, "severity": "high"}
+    found = {"vulnerabilities": [_finding("dangerous_port", "medium", 554)]}
+    assert presentation.port_risk(found, port) == ("medium", "")
+    assert presentation.port_risk({"vulnerabilities": []}, port) == ("high", "")
 
 
 def test_port_risk_says_why_when_the_open_port_is_not_the_reason():
@@ -225,7 +225,8 @@ def test_header_totals_are_the_same_on_the_device_page(dashboard):
     for url in ("/", "/device/10.0.0.6"):
         page = client.get(url).get_data(as_text=True)
         counts = dict(re.findall(r'id="count-(\w+)">(\d+)<', page))
-        assert counts == {"critical": "1", "high": "0", "medium": "0", "low": "2"}
+        assert counts == {"critical": "1", "high": "0", "medium": "0", "low": "2",
+                          "not_assessed": "0"}
 
 
 def test_device_page_leads_with_what_to_do(dashboard):

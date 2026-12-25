@@ -63,7 +63,9 @@ def test_identifies_the_real_vsftpd_greeting() -> None:
 
 def test_ftp_greeting_without_a_version_is_still_not_identified() -> None:
     assert identify_service(21, b"220 (Welcome to my FTP server)\r\n") is None
-    assert identify_service(21, b"220 Microsoft FTP Service\r\n") is None
+    # A known name without a version is reported, with no version (#34).
+    assert identify_service(21, b"220 Microsoft FTP Service\r\n") == (
+        "Microsoft FTP Service", "")
 
 
 # ---------------------------------------------------------------------------

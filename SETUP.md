@@ -9,7 +9,7 @@ Scan your home or office network for IoT devices and security issues — no comm
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows or Mac) or Docker Engine (Linux)
 - A machine connected to the network you want to scan
 
-> **Admin/root required:** Nmap needs elevated privileges for accurate scanning. Docker Desktop on Windows runs with sufficient privileges. On Linux, run `docker compose up` with `sudo` if you get permission errors.
+No administrator rights are needed for scanning. On Linux, Docker itself may need `sudo`, depending on how it is set up.
 
 ---
 
@@ -20,8 +20,8 @@ Scan your home or office network for IoT devices and security issues — no comm
 Download or clone this repository:
 
 ```bash
-git clone https://github.com/pminhas24/IoT-Scanner.git
-cd IoT-Scanner
+git clone https://github.com/pminhas24/iot-security-scanner.git
+cd iot-security-scanner
 ```
 
 **2. Start the scanner**
@@ -38,7 +38,7 @@ Visit [http://localhost:5000](http://localhost:5000) in your browser.
 
 **4. Scan your network**
 
-Click **Scan My Network**. Devices appear as they're discovered — a typical home network takes 2–5 minutes for a full scan.
+Click **Scan My Network** and keep the page open to follow the progress. The devices are listed when the scan has finished. A typical home network has 254 addresses, and checking them all can take 10 minutes or more.
 
 **5. Stop the scanner**
 
@@ -52,7 +52,7 @@ Your results are saved and will be there next time you start.
 
 Only the computer running it. The dashboard has no login, so it listens on `127.0.0.1` by default.
 
-To let other devices on your network open it, uncomment the `command:` line in `docker-compose.yml`, which starts it with `--web-host 0.0.0.0`. Anyone who can reach it can then read your results and start scans.
+To let other devices on your network open it, uncomment the `command:` line in `docker-compose.yml`, which starts it with `--web-host 0.0.0.0`. Anyone who can reach it can then read your results and start scans. Open it there by IP address (for example `http://192.168.1.5:5000`), not by the computer's name.
 
 ---
 
@@ -66,6 +66,7 @@ Click **Settings** in the top-right corner to adjust:
 | Scan depth | Full | Full runs all checks; Quick checks ports and known CVEs but never tests passwords |
 | Custom ports | — | Override the default port list (comma-separated) |
 | Dry Run | On | Password tests and CVE lookups only run when this is off. While it is on, the password tests are listed but no login is attempted; discovery and port scanning still connect to devices |
+| Check known CVEs | On | Looks up each identified service in the public NVD database. It sends only the product name and version |
 
 ---
 
@@ -77,23 +78,22 @@ This also means:
 
 - Auto-detect may find Docker's own network instead of yours. If so, enter your subnet in **Settings**
 - The scanner **can** discover devices and open ports via TCP
-- MAC addresses and vendor names **will not appear** (ARP is not accessible through the VM)
-- For full MAC/vendor data, run on a Linux machine
+- MAC addresses and maker names **will not appear**, and devices that answer on no port are missed, because the VM cannot see your network's ARP table. Run the scanner outside Docker (see `README.md`) or in Docker on Linux to get them
 
 ---
 
 ## Updating
 
 ```bash
-docker compose pull   # if using a published image
-docker compose up --build   # if building locally
+git pull
+docker compose up --build
 ```
 
 ---
 
 ## Data & Privacy
 
-All scan results are stored locally in a Docker volume on your machine. Nothing is sent to any external server.
+Scan results are stored in a Docker volume on your computer. One thing leaves it: when Dry Run is off and the known-CVE check is on, the name and version of each service found (nothing else) is sent to `services.nvd.nist.gov`. Untick **Check known CVEs** in Settings to switch that off.
 
 To delete all stored data:
 
@@ -106,12 +106,9 @@ docker compose down -v
 ## Troubleshooting
 
 **"Address already in use" on port 5000**
-Another app is using port 5000. Edit the `--bind` line in `Dockerfile` to `127.0.0.1:5001`, run `docker compose up --build`, then open `http://localhost:5001`. If you use the `ports:` lines in `docker-compose.yml` instead, change them to `127.0.0.1:5001:5000`.
+Another app is using port 5000. Edit the `--bind` line in `Dockerfile` to `127.0.0.1:5001`, run `docker compose up --build`, then open `http://localhost:5001`. If you use the `ports:` lines in `docker-compose.yml` instead, change them to `127.0.0.1:5001:5000` and add `SCANNER_ALLOWED_HOSTS=localhost:5001` under `environment:`.
 
 **Scan finds 0 devices**
 - Make sure your machine is connected to the network (not VPN-only)
 - Check the subnet in Settings — it should match your network (e.g. `192.168.1.0/24`)
-- On Linux, try running with `sudo docker compose up`
-
-**Dashboard shows "Scanner unavailable — Nmap missing"**
-Rebuild the image: `docker compose up --build`
+- With Docker Desktop, turn on host networking (see the note above)

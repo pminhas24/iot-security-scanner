@@ -2,12 +2,13 @@
 Network Discovery Module for IoT Security Scanner.
 
 Discovers devices on the local network using pure Python — no external
-nmap binary and no scapy. Host discovery is a stdlib TCP "ping" sweep;
-port detail comes from stdlib TCP-connect scans.
+nmap binary and no scapy. Host discovery is a stdlib TCP "ping" sweep,
+followed by a look at the operating system's own ARP table, which adds
+silent devices, MAC addresses and vendors (see arp_table). Port detail
+comes from stdlib TCP-connect scans.
 
 This trades away nmap's -sV service/version detection and -O OS detection
-(a connect scan only learns that a port is open), and — having dropped the
-scapy ARP sweep — MAC addresses and OUI vendor lookups. In exchange it
+(a connect scan only learns that a port is open). In exchange it
 needs no bundled binary, no capture driver, and no elevation: it runs
 unprivileged anywhere Python does, the right fit for a
 download-and-double-click app.
@@ -16,9 +17,11 @@ download-and-double-click app.
 import ipaddress
 import logging
 import socket
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
+from . import arp_table
 from .tcp_probe import ProbeResult, probe as _tcp_probe
 
 # Configure module logger
@@ -128,6 +131,7 @@ class NetworkDiscovery:
         self,
         connect_timeout: float = 0.5,
         probe: Callable[[str, int, float], ProbeResult] = _tcp_probe,
+        read_neighbours: Optional[Callable[[], dict[str, str]]] = None,
     ):
         """
         Initialize the NetworkDiscovery scanner.
@@ -136,9 +140,12 @@ class NetworkDiscovery:
             connect_timeout: Per-connection TCP probe timeout in seconds.
             probe: The TCP probe to use. Defaults to tcp_probe.probe;
                 tests inject a fake to script OPEN/CLOSED/REFUSED results.
+            read_neighbours: Returns the system's ARP table as {ip: mac}.
+                Defaults to arp_table.read_neighbours.
         """
         self.connect_timeout = connect_timeout
         self._probe = probe
+        self._read_neighbours = read_neighbours or arp_table.read_neighbours
 
     def get_local_ip(self) -> str:
         """
@@ -194,9 +201,9 @@ class NetworkDiscovery:
         Discover active hosts on the network via a stdlib TCP ping sweep.
 
         Each host in the range is TCP-probed on a handful of common ports;
-        a connection or an active refusal (RST) proves the host is up. This
-        learns no MAC addresses — that needed the raw-frame ARP sweep, which
-        was dropped so discovery can run unprivileged everywhere.
+        a connection or an active refusal (RST) proves the host is up. The
+        system's ARP table is read afterwards: it adds hosts on the local
+        network that never answered a probe, and everyone's MAC address.
 
         Args:
             network_range: Network range to scan (e.g., "192.168.1.0/24").
@@ -250,16 +257,13 @@ class NetworkDiscovery:
         )
 
         open_ports = self._scan_ports(ip_address, ports)
-
-        if open_ports:
-            state = "up"
-        elif self._is_host_alive(ip_address):
-            state = "up"
-        else:
-            state = "down"
+        answered = bool(open_ports) or self._is_host_alive(ip_address)
+        # Read last: the probes above are what fill the table.
+        mac = self._neighbours().get(ip_address, "")
 
         return self._build_device(
-            ip_address, state=state, open_ports=open_ports
+            ip_address, state="up" if answered or mac else "down",
+            open_ports=open_ports, mac_address=mac,
         )
 
     def quick_scan(
@@ -320,7 +324,46 @@ class NetworkDiscovery:
                     progress(done, len(hosts), len(devices), ip)
                 except Exception as e:
                     logger.debug(f"Sweep progress callback failed: {e}")
-        return devices
+        return self._add_neighbours(devices, hosts)
+
+    def _add_neighbours(
+        self,
+        devices: list[DiscoveredDevice],
+        hosts: list,
+    ) -> list[DiscoveredDevice]:
+        """
+        Fill in MAC addresses after a sweep, and add the hosts in range that
+        only the ARP table knows about. Returned in address order.
+        """
+        macs = self._neighbours()
+        found = {device.ip_address: device for device in devices}
+        for ip in map(str, hosts):
+            mac = macs.get(ip)
+            if mac is None:
+                continue
+            if ip in found:
+                self._set_mac(found[ip], mac)
+            else:
+                logger.debug(f"{ip} found in the ARP table only")
+                found[ip] = self._build_device(ip, mac_address=mac)
+        return [found[ip] for ip in map(str, hosts) if ip in found]
+
+    def _neighbours(self) -> dict[str, str]:
+        """
+        The ARP table, without MACs listed for more than one address.
+
+        Those belong to a router or Wi-Fi extender answering for others: an
+        entry proves neither that there is a device nor who made it.
+        """
+        macs = self._read_neighbours()
+        uses = Counter(macs.values())
+        return {ip: mac for ip, mac in macs.items()
+                if uses[mac] == 1}
+
+    @staticmethod
+    def _set_mac(device: DiscoveredDevice, mac: str) -> None:
+        device.mac_address = mac
+        device.vendor = arp_table.vendor_for(mac)
 
     def _scan_ports(self, ip_address: str, ports: list[int]) -> list[dict]:
         """TCP-connect scan a list of ports, returning open-port dicts."""
@@ -355,7 +398,7 @@ class NetworkDiscovery:
         """Best-effort reverse DNS lookup; empty string on failure."""
         try:
             return socket.gethostbyaddr(ip_address)[0]
-        except (socket.herror, socket.gaierror, OSError):
+        except (OSError, UnicodeError):
             return ""
 
     def _build_device(
@@ -363,24 +406,23 @@ class NetworkDiscovery:
         ip_address: str,
         state: str = "up",
         open_ports: Optional[list[dict]] = None,
+        mac_address: str = "",
     ) -> DiscoveredDevice:
         """Assemble a DiscoveredDevice, resolving the hostname best-effort.
 
-        mac_address, vendor, and os_guess are left empty: the MAC came from
-        the ARP sweep, and vendor/os_guess from nmap's OUI database and -O
-        OS detection — none of which the pure-Python connect scanner can
-        reproduce. The fields remain on the model for callers that still
-        read them.
+        os_guess is left empty: it came from nmap's -O OS detection, which
+        a connect scanner cannot reproduce. The field remains on the model
+        for callers that still read it.
         """
-        return DiscoveredDevice(
+        device = DiscoveredDevice(
             ip_address=ip_address,
             hostname=self._resolve_hostname(ip_address),
-            mac_address="",
-            vendor="",
             state=state,
             open_ports=open_ports if open_ports is not None else [],
-            os_guess="",
         )
+        if mac_address:
+            self._set_mac(device, mac_address)
+        return device
 
     def get_scan_stats(self) -> dict:
         """

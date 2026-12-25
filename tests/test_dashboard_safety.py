@@ -160,7 +160,9 @@ def test_post_rejects_a_foreign_origin(client, no_scan, path, origin):
     {"Host": "127.0.0.1:5000", "Origin": "http://127.0.0.1:5000"},
 ])
 def test_post_accepts_same_origin_json(client, headers):
-    r = client.post("/api/settings", json={"subnet": "x"}, headers=headers)
+    port = "5000" if "Host" in headers else "80"
+    r = client.post("/api/settings", json={"subnet": "x"}, headers=headers,
+                    environ_overrides={"SERVER_PORT": port})
     assert r.status_code == 200
 
 
@@ -213,8 +215,8 @@ def login_attempts(monkeypatch):
             raise OSError("no real sockets in tests")
 
     def http_get(url, **kwargs):
-        # Fingerprinting also uses requests.get; only the checker's calls
-        # (5 s timeout, no User-Agent header) are password tests.
+        # Fingerprinting also uses device_http.get; only the checker's
+        # calls (no User-Agent header) are password tests.
         if "headers" not in kwargs:
             attempts.append("http")
         import requests
@@ -231,8 +233,11 @@ def login_attempts(monkeypatch):
     fake_paramiko.AuthenticationException = type(
         "AuthenticationException", (fake_paramiko.SSHException,), {}
     )
+    fake_paramiko.BadAuthenticationType = type(
+        "BadAuthenticationType", (fake_paramiko.AuthenticationException,), {}
+    )
     monkeypatch.setitem(sys.modules, "paramiko", fake_paramiko)
-    monkeypatch.setattr("requests.get", http_get)
+    monkeypatch.setattr("scanner.device_http.get", http_get)
 
     real_telnet = VulnerabilityChecker._test_telnet_credentials
 
@@ -382,7 +387,7 @@ const context = {
   EventSource: function () { this.addEventListener = () => {}; },
   fetch: async (url, options) => {
     if (options) posts.push(url);
-    return { json: async () => url === '/api/settings' ? settings : {} };
+    return { ok: true, status: 200, json: async () => url === '/api/settings' ? settings : {} };
   },
 };
 vm.createContext(context);

@@ -1,10 +1,7 @@
 """
 Integration tests for CVE lookup inside VulnerabilityChecker.check().
 
-The checker imports paramiko at module load (used only for SSH credential
-testing, which these tests deliberately avoid by using a non-credential
-port). paramiko isn't installed in this environment, so we register an
-empty stub module before importing the checker.
+These tests use a non-credential port, so no login is ever attempted.
 
 A FakeCache stands in for the real CveCache so no NVD calls happen; we
 assert the CVE step runs after the existing checks, stamps the port, and
@@ -17,9 +14,6 @@ import types
 
 REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(REPO_ROOT, 'src')
-
-# Stub paramiko (import-time dependency of the checker we don't exercise).
-sys.modules.setdefault('paramiko', types.ModuleType('paramiko'))
 
 if 'scanner' not in sys.modules:
     _pkg = types.ModuleType('scanner')

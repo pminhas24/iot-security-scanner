@@ -21,11 +21,6 @@ import pytest
 REPO_ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC = os.path.join(REPO_ROOT, 'src')
 
-# vulnerability_checker imports paramiko at module load for SSH credential
-# testing, which this test doesn't exercise; stub it like the other
-# checker-integration tests do.
-sys.modules.setdefault('paramiko', types.ModuleType('paramiko'))
-
 if 'scanner' not in sys.modules:
     _pkg = types.ModuleType('scanner')
     _pkg.__path__ = [os.path.join(SRC, 'scanner')]
@@ -109,7 +104,7 @@ def test_fingerprinted_port_produces_real_cve_match(monkeypatch, tmp_path):
     #    faked, on the CPE path.
     calls = []
 
-    def _fake_get(url, params=None, headers=None, timeout=None):
+    def _fake_get(url, params=None, headers=None, timeout=None, **_kw):
         calls.append(params or {})
         return FakeNvdResponse(_nvd_payload_matching("8.9p1"))
 
@@ -160,7 +155,7 @@ def test_nvd_timeout_shows_unavailable_then_real_match_on_retry(
     db.initialize_schema()
 
     # --- Scan 1: NVD times out -----------------------------------------
-    def _timeout(url, params=None, headers=None, timeout=None):
+    def _timeout(url, params=None, headers=None, timeout=None, **_kw):
         raise requests.exceptions.Timeout("read timed out")
 
     monkeypatch.setattr(requests, "get", _timeout)
@@ -170,13 +165,13 @@ def test_nvd_timeout_shows_unavailable_then_real_match_on_retry(
 
     types_found = [v.vuln_type for v in first.vulnerabilities]
     assert types_found == ["cve_lookup_unavailable"]
-    assert db.get_cached_cves("v2:cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*") is None
+    assert db.get_cached_cves("v3:cpe:2.3:a:openbsd:openssh:8.9:p1:*:*:*:*:*:*") is None
 
     # --- Scan 2: NVD is back -------------------------------------------
     cve_lookup._last_request_time = 0.0
     monkeypatch.setattr(
         requests, "get",
-        lambda url, params=None, headers=None, timeout=None:
+        lambda url, params=None, headers=None, timeout=None, **_kw:
             FakeNvdResponse(_nvd_payload_matching("8.9p1")),
     )
     second = VulnerabilityChecker(cve_cache=CveCache(db)).check(

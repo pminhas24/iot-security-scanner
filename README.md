@@ -14,9 +14,9 @@ IoT Security Scanner performs end-to-end security assessment of network-connecte
 
 ## Features
 
-- **Host Discovery** — TCP sweep (no ICMP) of any subnet, with auto-detected network CIDR
+- **Host Discovery** — TCP sweep (no ICMP) of any subnet, with auto-detected network CIDR, plus the operating system's ARP table to find devices that did not answer and to read MAC addresses and vendors
 - **Port Scanning** — TCP-connect port scan that flags dangerous protocols. During a vulnerability check it also reads each open port's banner to identify the software and version running there (SSH, FTP and plain-HTTP servers)
-- **Device Fingerprinting** — Layered classification (hostname patterns, HTTP headers, UPnP/SSDP, port profiles) covering 12 device types (11 plus "unknown") and 130+ signatures (76 vendor, 23 hostname, 14 HTTP server, 18 port hints); the vendor table is keyed on MAC vendor and never fires, since host discovery no longer learns MAC addresses
+- **Device Fingerprinting** — Layered classification (hostname patterns, MAC vendor, HTTP headers, UPnP/SSDP, port profiles) covering 12 device types (11 plus "unknown") and 130+ signatures (78 vendor, 23 hostname, 14 HTTP server, 18 port hints)
 - **Vulnerability Detection** — Default credential testing (SSH, Telnet, HTTP Basic Auth) with rate limiting and dry-run safety mode
 - **CVE Lookup** — Identified services are checked against the NVD database of known vulnerabilities. On by default with the vulnerability check in the CLI, the exe and the dashboard; see [CVE Lookup](#cve-lookup) for what it sends, how to read the result, and its limits
 - **Risk Scoring** — 0–100 composite score per device with CRITICAL / HIGH / MEDIUM / LOW levels
@@ -45,7 +45,7 @@ IoT Security Scanner performs end-to-end security assessment of network-connecte
 ```
 Phase 1: Network Discovery
   └─ Stdlib TCP ping sweep → active hosts, hostnames (reverse DNS)
-     (no MACs or vendors — that needed the ARP sweep, dropped so discovery runs unprivileged)
+     then the system's ARP table → silent devices, MAC addresses, vendors (no admin rights)
 
 Phase 2: Port Scanning
   └─ Stdlib TCP-connect scan → open ports, dangerous port flags
@@ -53,8 +53,7 @@ Phase 2: Port Scanning
       banner on each open port is also read to identify product and version)
 
 Phase 3: Device Fingerprinting
-  └─ Hostname regex → (MAC vendor table — dormant, no MAC is ever populated) → HTTP Server
-     header + HTML title → UPnP/SSDP M-SEARCH → port-profile heuristic → device type + confidence
+  └─ Hostname regex → MAC vendor → HTTP Server header + HTML title → UPnP/SSDP M-SEARCH → port-profile heuristic → device type + confidence
 
 Phase 4: Vulnerability Detection
   └─ Default credential tests (SSH / Telnet / HTTP Basic Auth)
@@ -93,10 +92,28 @@ Scores are capped at 100. The final score maps to a risk level:
 | 50 – 69 | High |
 | 30 – 49 | Medium |
 | 0 – 29 | Low |
+| (none) | **Not assessed** |
 
-**Context-aware severity:** Severity is not applied uniformly. If a port is expected for the identified device type (e.g., port 554/RTSP on a camera, port 23/Telnet on a router), the severity is downgraded — preventing false inflation of risk scores for properly configured devices. Unexpected dangerous ports on the same device type receive full severity weight.
+**Not assessed** (`not_assessed` in JSON and the API) means the scan cannot say whether the device is safe, and it is never shown as Low. It is used when the device did not answer on any port, when only discovery or a port scan was run, when a check broke off with an error, and when the device has a login service but no password test gave an answer. The reason is shown next to it. A problem that *was* found keeps its rating. A web page without an HTTP Basic login, and an SSH server that only takes keys, do not count as failed tests; nor do the checks that Dry Run or a Quick scan leaves out on purpose, or a CVE lookup that NVD did not answer: the rating then covers the checks that did run, and the missing ones are listed next to it. Devices rated Low by v0.1.0 are shown as not assessed too, because v0.1.0 did not record whether they had been checked.
+
+**Context-aware severity:** Severity is not applied uniformly. If a port is expected for the identified device type (e.g., port 554/RTSP on a camera, port 80/HTTP on a router), the severity is downgraded — preventing false inflation of risk scores for properly configured devices. Unexpected dangerous ports on the same device type receive full severity weight.
 
 > **Note:** A device with at least one CRITICAL finding is always rated at least High: if its points add up to less than 50, the score is raised to 50. This applies to the number as well as the label, so one critical finding is never diluted by otherwise clean ports. The one exception is a lower-confidence CVE finding (`cve_possible`, see [CVE Lookup](#cve-lookup)), which is not strong enough evidence to rate a device High by itself; a CRITICAL version match on a distribution build rates the device at least Medium (score 30).
+
+---
+
+## What the password check tries
+
+A device that locks after a few wrong passwords must not be locked by a scan, so the limits come first:
+
+- At most **3 failed logins per device**, counted across SSH, Telnet and HTTP Basic logins, with 2 seconds between attempts.
+- The pairs are `admin/admin`, `root/root` and `pi/raspberry`, in that order. Services are tested in the order SSH, Telnet, HTTP.
+- On Telnet and HTTP a **made-up login** goes first and counts as one of the 3. A service that accepts it would accept anything, so it is reported as inconclusive and not as a default password. That leaves room for the first two pairs. After any accepted pair, the same user name is sent with a random password, and the pair is reported only if that is refused.
+- SSH that only takes keys, and a web server that answers 403, 423 (locked) or 429 (too many requests), are left alone at once.
+
+Each device gets a `Password check:` line on the console, in the JSON output (`password_check`) and on its dashboard page. It names every login service and says whether the pairs were refused, or why the service was not tested.
+
+So a device with SSH open usually has only SSH tested: its three failed logins use up the limit. `--dry-run` shows how many pairs each service would get.
 
 ---
 
@@ -120,7 +137,9 @@ It is always skipped in a dry run, and the dashboard starts with **Dry Run on**.
 **How the lookup works**
 
 - For software the scanner knows how to name in NVD's catalogue (OpenSSH, Dropbear, Apache httpd, nginx, lighttpd, vsftpd, ProFTPD and about a dozen other embedded web, SSH and FTP servers), it asks NVD which CVEs apply to that exact product and version (a CPE name such as `cpe:2.3:a:openbsd:openssh:8.9:p1`). NVD applies its own version *ranges* ("everything before 9.6"), which is how most CVEs are recorded.
-- For any other product (or a version it cannot translate, or one NVD has no CPE entry for) it falls back to a keyword search (`<product> <version>`) and keeps only CVEs that list that exact version. These results are labelled lower confidence.
+- For any other product (or a version it cannot translate, or one NVD has no CPE entry for) it falls back to a keyword search (`<product> <version>`) and keeps only CVEs that list that exact version. These results are labelled lower confidence. If nothing is left, the service is reported as **not checked**, because this search misses CVEs recorded as version ranges.
+- Software that gives its name but no version (`SSH-2.0-dropbear`, `Server: nginx`) is reported as not checked. Nothing is sent to NVD for it.
+- Microsoft's OpenSSH for Windows (`OpenSSH_for_Windows_10.4`) is looked up as OpenSSH of the same version. Microsoft numbers its own builds, so its matches are lower confidence. NVD may also record flaws in Microsoft's build under Windows itself, which this lookup does not cover.
 - At most 5 CVEs are reported per port, version matches first, then CRITICAL before HIGH and highest CVSS score first; a `+N more` note says how many more NVD lists. Severity comes from the CVSS score. CVEs together add at most 30 points to a device's risk score, of which lower-confidence findings add at most 15.
 - Requests are spaced to respect NVD's limits: about one every 6 seconds, or one every 0.6 seconds with a free [NVD API key](https://nvd.nist.gov/developers/request-an-api-key) set in the `NVD_API_KEY` environment variable.
 - Answers are cached for 7 days so the same service is not looked up twice. The dashboard, and the CLI with `--save-db`, keep the cache in the scan database; otherwise the CLI keeps it only for that run.
@@ -133,8 +152,8 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 |---|---|
 | `N service(s) checked, may be affected by M CVE(s)` | The lookup ran. The CVEs are listed as `cve_match` or `cve_possible` findings. `(K lower confidence)` is added when some are `cve_possible`. |
 | `N service(s) checked, no known CVEs found` | The lookup ran and NVD listed nothing for those versions. It does **not** prove the device is safe (see [Limits](#limits)). |
-| `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request, or NVD has no record of that exact version (`NVD does not list ...`). Those services were **not** checked. Scan again later; a version NVD does not list will stay unchecked. |
-| `no service version identified on any open port, nothing to look up` | The lookup had nothing to work with. The device was **not** checked against CVEs. |
+| `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request, or NVD has no record of that exact version (`NVD does not list ...`), or the software did not say which version it is. Those services were **not** checked. Scan again later if NVD was the problem; the other two will stay unchecked. |
+| `N open port(s) not identified, so NOT checked` | Those ports did not say what software runs on them, so there was nothing to look up. This can stand alone or follow one of the lines above. |
 | `skipped (dry run)` / `skipped (--no-cve-lookup)` | You turned it off for this run. |
 | `not run - no port scan (add -p)` | `--vuln-check` was used without `-p`. |
 
@@ -144,9 +163,10 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 |---|---|---|
 | `cve_match` | `may be affected (based on version)` | NVD's version rules for this product cover the version seen. A CRITICAL one rates the device at least High. |
 | `cve_possible` | `may be affected - <distro> may have backported fixes (based on version)` | The banner shows a distribution build (Ubuntu, Debian, Raspbian, Red Hat and similar; shown as `(Ubuntu build)` next to the port). Distributions fix vulnerabilities without changing the version number, so the device may already be patched. |
-| `cve_possible` | `may be affected (lower confidence: ...)` | Either NVD lists the CVE against every version of the product with no bounds, or the match came from the keyword fallback. |
+| `cve_possible` | `may be affected - Microsoft's version numbers differ from upstream OpenSSH's (based on version)` | The device runs OpenSSH for Windows. |
+| `cve_possible` | `may be affected (lower confidence: ...)` | NVD lists the CVE against every version of the product with no bounds, or only for another platform (a Linux-only CVE on a Windows build), or the match came from the keyword fallback. |
 
-`cve_possible` findings add at most 15 points and never trigger the "at least High" rule, so a patched Ubuntu machine is not rated High on its version number alone. A CRITICAL match on a distribution build does rate the device at least Medium, because an old, unmaintained Debian or Raspbian device shows the same kind of banner. Check such a device's update status by hand.
+`cve_possible` findings add at most 15 points and never trigger the "at least High" rule, so a patched Ubuntu machine is not rated High on its version number alone. A CRITICAL match on a distribution build or on OpenSSH for Windows does rate the device at least Medium (unless the CVE is for another platform), because an old, unmaintained Debian or Raspbian device shows the same kind of banner. Check such a device's update status by hand.
 
 A failed lookup also appears as a `cve_lookup_unavailable` finding naming the service, the port and the reason, and the summary at the end of the scan counts the affected devices. It adds nothing to the risk score, so do not read a low score on such a device as a pass. In the dashboard, the device list shows **CVE check incomplete** for the device and the device page lists the finding under **Not checked**.
 
@@ -154,7 +174,7 @@ A failed lookup is never cached, so the next scan asks again. After 3 failed loo
 
 ### Limits
 
-- **"No known CVEs found" does not mean the device is safe.** It means NVD lists nothing for the versions the scanner could read. Software the scanner cannot name in NVD's catalogue is only matched by exact version string, and services that hide their version are not checked at all.
+- **"No known CVEs found" does not mean the device is safe.** It means NVD lists nothing for the versions the scanner could read. Services that hide their version are not checked at all.
 - **A match is a version comparison, not a test.** The scanner never tries to exploit anything. A device can match a CVE and not be affected (patched by its distribution, or the affected feature is switched off). Treat every match as "check this device".
 - **Distribution builds are only recognised when the banner says so.** Ubuntu and Debian SSH banners and stock web server headers (`Apache/2.4.52 (Ubuntu)`) do; a server configured to hide that detail does not, so a patched distribution build can be reported as an ordinary `cve_match`.
 - **Old software produces long lists.** Checked against the live database on 2026-11-12: Apache 2.4.49 returned 88 CVEs (2 before range matching), OpenSSH 7.4 45 (0), OpenSSH 8.9p1 36 (0), nginx 1.18.0 6 (0), vsFTPd 2.3.4 3 (1), lighttpd 1.4.35 3 (0). Only the 5 most relevant per port are shown.
@@ -170,6 +190,7 @@ The scanner operates primarily in **active mode**, where it directly probes targ
 | Technique | Mode | Details |
 |---|---|---|
 | TCP ping sweep | Active | Stdlib `socket` connect/RST probes against a handful of common ports enumerate live hosts — no ICMP, no elevated privileges |
+| ARP table | Local | After the sweep, reads this computer's own table (`arp -a` on Windows, `/proc/net/arp` on Linux) for devices that did not answer a probe. Sends nothing itself. A MAC address listed for more than one address is ignored, because that is a router or Wi-Fi extender answering for others |
 | TCP connect scan | Active | Stdlib `socket` full TCP handshake per port; the only port-scan technique (no SYN scan) |
 | Banner-based service/version fingerprinting | Active | Runs with the vulnerability check (CLI `--vuln-check`, dashboard Quick and Full scans). Opens one extra connection per open port and reads the banner; on ports 80, 443, 8080 and 8443 it first sends a minimal `GET / HTTP/1.0` request |
 | CVE lookup | Outbound to the internet | Sends each identified product name and version to `services.nvd.nist.gov`; nothing is sent to the scanned devices |
@@ -235,11 +256,11 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
   - *Finding devices:* an address with nothing on it takes about 2.5 seconds (5 probe ports × 0.5 s), so a full /24 (254 addresses) takes around 10 minutes. The CLI prints progress (`64/254 addresses checked, 3 device(s) found`) and each device as it is found.
   - *Port scan:* up to about 4.5 seconds per device with the default 9 ports.
   - *Identifying services:* one extra connection per open port, up to about 1 second for a port that sends nothing.
-  - *Default-password tests:* a few seconds per SSH, Telnet or web login service, by design.
+  - *Default-password tests:* a few seconds per SSH, Telnet or HTTP Basic login service, by design.
   - *CVE lookup:* about 6 seconds per distinct service without an NVD API key, under 1 second with one. If NVD is unreachable, up to 30 seconds for each of the first 3 failed lookups, then no more.
   - *Overall:* a full check of a typical home /24 takes roughly 10 to 20 minutes. Scanning one device with `-t` takes well under a minute.
 - **Web dashboard scan triggers** dispatch scans as a **daemon background thread**, returning immediately with a "started" response. A running-scan record in the database prevents concurrent overlapping scans (a second start request gets HTTP 409).
-- **Credential testing** is deliberately rate-limited (2-second delay between attempts, 5-attempt cap per service, 3-consecutive-failure lockout) to protect target devices from accidental denial of service.
+- **Credential testing** is deliberately rate-limited (2-second delay between attempts, 5-attempt cap and 3-failure lockout per service, and at most 3 failed logins per device across all its services) to protect target devices from accidental denial of service.
 
 ---
 
@@ -250,7 +271,8 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 - Only run this scanner against networks and devices you control or have been given written permission to assess.
 - Use `--dry-run` to see which credential tests would run without attempting any logins. It also skips the CVE lookup. Discovery, port scanning and banner reading still connect to the target.
 - The CVE lookup sends identified product names and versions to `services.nvd.nist.gov`. Use `--no-cve-lookup` (or untick the dashboard setting) to keep a scan entirely on your own network.
-- The credential tester includes hard limits (`max_attempts=5`, `lockout_threshold=3`) specifically to avoid triggering account lockouts on target devices. Do not modify these values carelessly.
+- The credential tester includes hard limits (`max_attempts=5`, `lockout_threshold=3`, `max_failed_logins=3`) specifically to avoid triggering account lockouts on target devices. Do not modify these values carelessly.
+- Web requests to scanned devices never use this computer's proxy settings or `.netrc` logins, stop after 512 KB or 10 seconds, and never leave the device that was asked: redirects and UPnP addresses that point elsewhere are ignored. The CVE lookup is different on purpose. It does use the proxy and certificate settings (`HTTPS_PROXY`, `REQUESTS_CA_BUNDLE`), because some networks need them to reach the internet, but it never sends a `.netrc` login and follows no redirects.
 - Telnet probing uses raw socket I/O with built-in delays to avoid overwhelming resource-constrained firmware.
 - Scan activity is logged to the console; pass `--log-file scan.log` to also keep a file for audit trail purposes.
 - Results stored in the database may contain sensitive device and credential information — restrict access to the `iot_scanner.db` file accordingly.
@@ -355,6 +377,8 @@ python src/cli.py --web --web-host 0.0.0.0
 
 **Who can open it.** The dashboard listens on `127.0.0.1` (this computer only) unless you opt in to network access with `--web-host`. It has no login, so anyone who can reach it can read results and start scans. The Docker setup is local-only too; `docker-compose.yml` shows how to opt in.
 
+**Which address to use.** To stop other websites from reaching the dashboard through your browser (DNS rebinding), it only answers to `localhost`, `127.0.0.1` and `[::1]` on its own port, plus the `--web-host` address. With `--web-host 0.0.0.0` it also answers to IP addresses, but not to names. If you open it through a proxy, a hostname or a forwarded port, list that address in the environment variable `SCANNER_ALLOWED_HOSTS`, for example `SCANNER_ALLOWED_HOSTS=scanner.example,localhost:8080`.
+
 **Dry Run is on by default** in Settings, and stays on if the settings file is missing or unreadable. Password tests and CVE lookups only run when it is off. Settings saved earlier with Dry Run off are kept.
 
 **Quick or Full.** A Quick scan never runs password tests, whatever the Dry Run setting. A Full scan runs them once Dry Run is off; the dashboard warns you in Settings and asks before it starts one.
@@ -376,6 +400,7 @@ tailwindcss -i src/frontend/styles/app.css -o src/frontend/static/app.css --mini
 | `-v, --verbose` | Enable debug output |
 | `-o, --output FILE` | Write results to JSON file |
 | `--log-file FILE` | Write logs to file |
+| `--self-test` | Check that every library a scan needs is present and works, then exit. Opens no connection |
 | `--dry-run` | List the credential tests that would run without attempting any logins; also skips the CVE lookup |
 | `--no-cve-lookup` | With `--vuln-check`, skip the NVD CVE lookup |
 
@@ -392,6 +417,7 @@ tailwindcss -i src/frontend/styles/app.css -o src/frontend/static/app.css --mini
   "mac_address": "",
   "vendor": "",
   "state": "up",
+  "risk_level": "medium",
   "port_scan": {
     "open_ports": [
       { "port": 80, "service": "http", "product": "nginx", "version": "1.18.0", "cpe": "cpe:2.3:a:f5:nginx:1.18.0:*:*:*:*:*:*:*", "distro": "", "is_dangerous": true, "severity": "medium" },
@@ -430,7 +456,8 @@ tailwindcss -i src/frontend/styles/app.css -o src/frontend/static/app.css --mini
       }
     ]
   },
-  "cve_check": "CVE check: 1 service(s) checked, may be affected by 5 CVE(s)"
+  "cve_check": "CVE check: 1 service(s) checked, may be affected by 5 CVE(s); 1 open port(s) not identified, so NOT checked",
+  "password_check": "Password check: HTTP port 80: nothing to test (no page asks for an HTTP Basic login; login forms on web pages are not tested)"
 }
 ```
 
@@ -477,14 +504,20 @@ Router, Camera, Printer, Smart Speaker, Smart Display, Smart Home Hub, Smart App
 iot-security-scanner/
 ├── src/
 │   ├── cli.py                        # Unified CLI entry point
+│   ├── self_test.py                  # --self-test: do the bundled libraries work?
 │   ├── scanner/
 │   │   ├── network_discovery.py      # Phase 1: stdlib TCP ping sweep, host enumeration
 │   │   ├── tcp_probe.py              # Shared TCP probe (open / closed / refused) and banner reader
+│   │   ├── arp_table.py              # Reads the system's ARP table; MAC address → vendor
+│   │   ├── mac_vendors.txt.gz        # IEEE's public list of MAC prefixes (June 2026)
 │   │   ├── port_scanner.py           # Phase 2: TCP-connect scan, dangerous port classification
 │   │   ├── service_signatures.py     # Banner → product/version parser, used by the vulnerability check
-│   │   ├── device_fingerprinting.py  # Phase 3: layered device classification (MAC-vendor layer dormant)
+│   │   ├── device_fingerprinting.py  # Phase 3: layered device classification
 │   │   ├── signatures.py             # Vendor/hostname/HTTP/port signature tables (130+ entries)
 │   │   ├── vulnerability_checker.py  # Phase 4: Credential tests, risk scoring
+│   │   ├── device_http.py            # Limited HTTP requests to scanned devices
+│   │   ├── cpe_map.py                # Product name → NVD product name
+│   │   ├── cve_status.py             # The `CVE check:` line
 │   │   ├── cve_lookup.py             # NVD API 2.0 lookup
 │   │   ├── cve_cache.py              # Database-backed cache in front of the NVD lookup
 │   │   └── models.py                 # Dataclasses: PortInfo, VulnerabilityReport, etc.
@@ -492,6 +525,7 @@ iot-security-scanner/
 │   │   └── db_manager.py             # Phase 5: SQLite CRUD + query methods
 │   ├── api/
 │   │   ├── app.py                    # Phase 6: Flask routes (HTML + REST API)
+│   │   ├── host_guard.py             # Refuses requests under an unknown host name
 │   │   ├── presentation.py           # Dashboard wording and ordering of findings
 │   │   └── config.py                 # Dashboard settings (JSON file)
 │   └── frontend/
@@ -515,9 +549,9 @@ iot-security-scanner/
 
 | Capability | Details |
 |---|---|
-| Default Credential Testing | A built-in list of 17 username/password pairs for SSH, Telnet, and HTTP Basic Auth; at most 5 are tried per service |
+| Default Credential Testing | Tries `admin/admin`, `root/root` and `pi/raspberry`, in that order, on SSH, Telnet and HTTP Basic Auth, and stops at 3 failed logins per device. See [What the password check tries](#what-the-password-check-tries) |
 | Dangerous Protocol Detection | Flags Telnet (CRITICAL), FTP (HIGH), RTSP (HIGH), HTTP (MEDIUM) |
-| Context-Aware Severity | Severity downgraded when a port is expected for the identified device type |
+| Context-Aware Severity | Telnet is never downgraded. For other ports, severity downgraded when a port is expected for the identified device type (never when only the MAC vendor suggests that type) |
 | Banner Grabbing | HTTP `Server` headers and page titles extracted for fingerprinting |
 | UPnP Enumeration | Unicast M-SEARCH to the device and device description XML parsing, when a UPnP port is found open |
 | Service Version Detection | Product and version read from SSH, FTP and plain-HTTP banners during a vulnerability check |
@@ -529,9 +563,10 @@ iot-security-scanner/
 
 ## Limitations
 
-- No MAC address or vendor detection — host discovery uses a TCP sweep, not ARP, so those fields are always empty
+- MAC addresses and vendors are only known for devices on the same local network as the scanner, and not on macOS or inside Docker Desktop. Phones and laptops that use a random MAC address show no vendor
+- A device that answers no probe is only found through the ARP table, so on another subnet it can still be missed
 - Subnet detection assumes a /24 mask; non-standard CIDRs require manual `-r` input
-- Default credential list covers common IoT defaults only — not a full brute-force tool
+- The default-password check is narrow: three pairs, and at most 3 failed logins per device, so a device with several services has only the first ones tested. Web login forms are not tested, only HTTP Basic Auth
 - Service versions are only identified for SSH, FTP and plain-HTTP servers that announce them; services behind TLS are not identified
 - CVE matching compares version numbers only: a match means "may be affected", and distribution-patched software is only recognised when its banner names the distribution (see [CVE Lookup](#cve-lookup))
 - Scans are sequential and slow: about 10 minutes to sweep a /24 before any results

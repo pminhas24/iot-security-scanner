@@ -24,11 +24,18 @@ FINDING_LABELS = {
     "cve_possible": "Possible known vulnerability (lower confidence)",
     "cve_truncated": "More CVEs not shown",
     "cve_lookup_unavailable": "CVE check incomplete",
+    "check_failed": "Check failed",
     "default_credentials_check": "Password test not run",
+    "default_credentials_inconclusive": "Password test inconclusive",
 }
 
 # Findings that record a check which did not happen, not a problem.
-NOT_CHECKED = ("cve_lookup_unavailable", "default_credentials_check")
+NOT_CHECKED = ("cve_lookup_unavailable", "check_failed",
+               "default_credentials_check",
+               "default_credentials_inconclusive")
+
+PASSWORD_GAPS = ("check_failed", "default_credentials_check",
+                 "default_credentials_inconclusive")
 
 # Findings that share a cause, and so a fix, when they name the same port.
 FIX_GROUPS = {
@@ -279,16 +286,35 @@ def fixes(device: dict) -> list[Fix]:
 
 
 def not_checked(device: dict) -> list[dict]:
-    """Checks that did not run on this device."""
-    return [_describe(v) for v in device.get("vulnerabilities") or []
-            if _kind(v) in NOT_CHECKED]
+    """Checks that did not run on this device, or only partly."""
+    vulns = device.get("vulnerabilities") or []
+    gaps = [_describe(v) for v in vulns if _kind(v) in NOT_CHECKED]
+    # The two status lines cover what has no finding of its own.
+    password = device.get("password_check") or ""
+    listed = {v.get("port") for v in vulns if _kind(v) in PASSWORD_GAPS}
+    # A finding already explains its port, so skip a line with nothing else.
+    ports = {int(p) for p in re.findall(r" port (\d+): (?:NOT|\d+ of)", password)}
+    if "skipped" in password or "not run" in password:
+        if not listed:
+            gaps.append(_status_line(password))
+    elif ports - listed:
+        gaps.append(_status_line(password))
+    cve = device.get("cve_check") or ""
+    if any(sign in cve for sign in ("skipped", "not run", "NOT checked")):
+        gaps.append(_status_line(cve))
+    return gaps
+
+
+def _status_line(line: str) -> dict:
+    label, _, details = line.partition(": ")
+    return {"label": label, "severity": "info", "details": details, "port": None}
 
 
 def port_risk(device: dict, port: dict) -> tuple[str, str]:
     """
     The (rating, reason) to show for a port: its worst finding if it has one.
 
-    The port table rates Telnet critical everywhere, while the finding takes
+    The port table rates RTSP high everywhere, while the finding takes
     the device type into account. Showing both would contradict itself. The
     reason is "" when it is simply that the port is open.
     """
@@ -323,7 +349,8 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
                 scan.get("status") or "", "empty")
         return {"state": state, "scan": scan, "headline": [], "notes": []}
 
-    levels = [str(d.get("risk_level") or "low").lower() for d in devices]
+    levels = [str(d.get("risk_level") or "not_assessed").lower() for d in devices]
+    unknown = levels.count("not_assessed")
     urgent = sum(level in ("critical", "high") for level in levels)
     medium = levels.count("medium")
     scan_type = scan.get("scan_type") if scan else None
@@ -336,8 +363,18 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
                      "scan to check them.")
     elif urgent:
         verdict = f"{urgent} {'needs' if urgent == 1 else 'need'} attention now."
+    elif unknown == len(devices):
+        verdict = "None could be assessed."
+    elif unknown:
+        verdict = "Nothing urgent was found on the devices that were assessed."
     else:
         verdict = "Nothing needs urgent attention."
+
+    if unknown and scan_type != "discovery":
+        notes.append(f"{_plural(unknown, 'device')} "
+                     f"{'was' if unknown == 1 else 'were'} not assessed, so "
+                     f"this scan cannot say whether "
+                     f"{'it is' if unknown == 1 else 'they are'} safe.")
 
     if medium:
         notes.append(
@@ -345,12 +382,32 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
             f"{'is' if medium == 1 else 'are'} rated medium: worth fixing "
             f"when you have time."
         )
-    if any(_kind(v) == "default_credentials_check"
-           for d in devices for v in d.get("vulnerabilities") or []):
+
+    def says(name: str, text: str) -> bool:
+        return any(text in (d.get(name) or "") for d in devices)
+
+    if says("password_check", "dry run") or says("cve_check", "dry run") or any(
+            _kind(v) == "default_credentials_check"
+            for d in devices for v in d.get("vulnerabilities") or []):
         notes.append("Dry Run was on, so passwords were not tested and known "
                      "CVEs were not looked up.")
-    elif scan_type == "quick":
-        notes.append("This was a quick scan, so passwords were not tested.")
+    else:
+        # A quick scan from the command line does test passwords.
+        if says("password_check", "not part of this scan") or (
+                scan_type == "quick" and not says("password_check", ": ")):
+            notes.append("This was a quick scan, so passwords were not tested.")
+        if says("cve_check", "turned off in Settings"):
+            notes.append("The known-CVE check is turned off in Settings.")
+        if says("cve_check", "--no-cve-lookup"):
+            notes.append("This scan was run with --no-cve-lookup, so known CVEs "
+                         "were not looked up.")
+    # Besides what was left out on purpose, and is named above.
+    partial = sum(
+        any(not gap["details"].startswith(("skipped", "Would test"))
+            for gap in not_checked(d)) for d in devices)
+    if partial:
+        notes.append(f"Some checks did not run on {_plural(partial, 'device')}. "
+                     f"Open a device to see which.")
 
     return {
         "state": "results",

@@ -69,14 +69,15 @@ def probe(ip_address: str, port: int, timeout: float) -> ProbeResult:
 
     Returns:
         ProbeResult.OPEN if the connect succeeds, REFUSED on an RST,
-        CLOSED on a timeout / unreachable / other OSError.
+        CLOSED on a timeout / unreachable / other OSError, or for a name
+        that cannot be looked up (UnicodeError).
     """
     try:
         with socket.create_connection((ip_address, port), timeout=timeout):
             return ProbeResult.OPEN
     except ConnectionRefusedError:
         return ProbeResult.REFUSED
-    except (socket.timeout, TimeoutError, OSError):
+    except (OSError, UnicodeError):  # OSError includes every timeout
         return ProbeResult.CLOSED
 
 

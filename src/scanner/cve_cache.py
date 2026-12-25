@@ -6,8 +6,8 @@ scans don't re-query NVD for the same service. The cache key mirrors how
 lookup_cves chooses its query path, so a hit corresponds exactly to what
 would otherwise be queried:
 
-- CPE present  -> key = "v2:<cpe>"
-- CPE absent   -> key = "v2:kw:<product>|<version>"
+- CPE present  -> key = "v3:<cpe>"
+- CPE absent   -> key = "v3:kw:<product>|<version>"
 
 A cached row is reused only while it is within the TTL (default 7 days);
 an absent or stale row is treated the same — a miss that triggers a fresh
@@ -20,7 +20,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
-from .cve_lookup import lookup_cves
+from .cve_lookup import CveNotListedError, lookup_cves
 from .models import Severity, VulnerabilityDetail, valid_cvss
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,10 @@ class CveCache:
         self.db = db
         self.ttl = timedelta(days=ttl_days)
         self._lookup = lookup_fn
+        # Services NVD had no answer for, kept for this object's life (one
+        # scan) only: ten identical devices cost one request, and the next
+        # scan asks again.
+        self._not_listed: dict[str, CveNotListedError] = {}
 
     def get_or_lookup(
         self, product: str, version: str, cpe: Optional[str]
@@ -98,12 +102,20 @@ class CveCache:
 
         cached = self.db.get_cached_cves(cache_key)
         if cached and self._is_fresh(cached.get("queried_at")):
-            return self._deserialize(cached.get("results_json", "[]"))
+            stored = self._deserialize(cached.get("results_json"))
+            if stored is not None:
+                return stored
 
         # A lookup that fails raises (CveLookupError) and leaves here before
         # the write-back below, so a failure is never stored as "no CVEs"
         # and the next scan asks NVD again (#20).
-        results = self._lookup(product, version, cpe)
+        if cache_key in self._not_listed:
+            raise self._not_listed[cache_key]
+        try:
+            results = self._lookup(product, version, cpe)
+        except CveNotListedError as e:
+            self._not_listed[cache_key] = e
+            raise
         self.db.upsert_cve_cache(
             cache_key=cache_key, cpe=cpe, product=product,
             version=version, results_json=self._serialize(results),
@@ -128,20 +140,20 @@ class CveCache:
             return None
         cached = self.db.get_cached_cves(cache_key)
         if cached and self._is_fresh(cached.get("queried_at")):
-            return self._deserialize(cached.get("results_json", "[]"))
+            return self._deserialize(cached.get("results_json"))
         return None
 
     @staticmethod
     def _cache_key(
         product: str, version: str, cpe: Optional[str]
     ) -> Optional[str]:
-        # The "v2:" prefix retires rows written before version-range
-        # matching (#28): those hold exact-version keyword results in the
-        # old wording, and must not be served as answers to the new query.
+        # The prefix retires rows an older release wrote. "v2" rows (v0.1.0)
+        # can hold an empty keyword search stored as "no CVEs" (#43), and do
+        # not record which platform a CVE is limited to (#50).
         if cpe:
-            return f"v2:{cpe}"
+            return f"v3:{cpe}"
         if product and version:
-            return f"v2:kw:{product}|{version}"
+            return f"v3:kw:{product}|{version}"
         return None
 
     def _is_fresh(self, queried_at: Optional[str]) -> bool:
@@ -161,11 +173,16 @@ class CveCache:
         return json.dumps([v.to_dict() for v in results])
 
     @staticmethod
-    def _deserialize(results_json: str) -> list[VulnerabilityDetail]:
+    def _deserialize(
+        results_json: Optional[str],
+    ) -> Optional[list[VulnerabilityDetail]]:
+        """Read a stored result; None (look it up again) if unreadable."""
         try:
             raw = json.loads(results_json)
         except (ValueError, TypeError):
-            return []
+            return None
+        if not isinstance(raw, list) or not all(isinstance(i, dict) for i in raw):
+            return None
         restored: list[VulnerabilityDetail] = []
         for item in raw:
             try:
@@ -180,5 +197,6 @@ class CveCache:
                 remediation=item.get("remediation", ""),
                 port=item.get("port"),
                 cvss_score=valid_cvss(score),
+                platform=str(item.get("platform") or ""),
             ))
         return restored

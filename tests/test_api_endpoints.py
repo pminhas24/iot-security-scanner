@@ -99,12 +99,12 @@ def test_scan_stream_yields_complete_event(tmp_path):
     t.join(timeout=3)
 
 
-def test_network_detect_returns_subnet_or_empty(client):
+def test_network_detect_returns_the_local_subnet(client, monkeypatch):
+    from scanner.network_discovery import NetworkDiscovery
+    monkeypatch.setattr(NetworkDiscovery, "get_local_ip", lambda self: "10.0.0.2")
     r = client.get("/api/network/detect")
     assert r.status_code == 200
-    data = r.get_json()
-    assert "subnet" in data
-    assert isinstance(data["subnet"], str)
+    assert r.get_json() == {"subnet": "10.0.0.0/24"}
 
 
 def test_network_detect_returns_empty_on_failure(client):
@@ -170,7 +170,6 @@ def _mock_scan_modules(captured):
         "scanner.device_fingerprinting": MagicMock(),
         "scanner.vulnerability_checker": vc_module,
         "scanner.cve_cache": MagicMock(),
-        "scanner.models": MagicMock(),
         "database": MagicMock(),
         "database.db_manager": db_module,
     }

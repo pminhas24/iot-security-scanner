@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-dev_run.py — Run the IoT Scanner dashboard locally without Docker or Nmap.
+dev_run.py — Run the IoT Scanner dashboard locally without Docker.
 
 Seeds a local SQLite database with realistic demo IoT devices so the full
 dashboard (risk counts, device table, detail pages, settings panel) can be
@@ -55,7 +55,10 @@ CREATE TABLE IF NOT EXISTS devices (
     model           TEXT DEFAULT '',
     firmware_version TEXT DEFAULT '',
     risk_score      INTEGER DEFAULT 0,
-    risk_level      TEXT DEFAULT 'low',
+    risk_level      TEXT DEFAULT 'not_assessed',
+    not_assessed_reason TEXT DEFAULT '',
+    password_check  TEXT DEFAULT '',
+    cve_check       TEXT DEFAULT '',
     first_seen      TEXT DEFAULT (datetime('now')),
     last_seen       TEXT DEFAULT (datetime('now')),
     UNIQUE(scan_id, ip_address)
@@ -98,7 +101,7 @@ CREATE INDEX IF NOT EXISTS idx_vulnerabilities_device ON vulnerabilities(device_
 # What a full scan with Dry Run off would report for six made-up devices. The
 # ports, wording, ratings and scores follow the scanner's own rules (checked by
 # tests/test_demo_data.py), and the CVEs are real NVD entries for nginx 1.18.0.
-# No MAC addresses or vendors: the scanner's TCP sweep cannot learn them.
+# MAC addresses and vendors are left out, as for devices on another subnet.
 DEMO_DEVICES = [
     {
         "ip": "192.168.1.42",
@@ -120,10 +123,10 @@ DEMO_DEVICES = [
              "credentials in plaintext.",
              "Disable Telnet and use SSH instead for remote administration.", 23),
             ("default_credentials", "critical",
-             "HTTP admin interface accessible with default credentials admin/admin at "
+             "HTTP accessible with default credentials admin/admin at "
              "http://192.168.1.42:80/",
-             "Change the HTTP admin password for user 'admin'. Consider enabling HTTPS "
-             "and restricting admin access.", 80),
+             "Change the password for user 'admin' immediately. Consider enabling "
+             "HTTPS and restricting admin access.", 80),
             ("dangerous_port", "critical",
              "Telnet - unencrypted remote shell, credentials sent in plaintext "
              "(unexpected for camera devices)",

@@ -11,12 +11,16 @@
 <h1{% if not device.hostname %} class="mono"{% endif %}>{{ device.hostname or device.ip_address }}</h1>
 <p class="device-line">
   {{ severity(device.risk_level) }}
-  <span>Risk score {{ device.risk_score | default(0) }} of 100</span>
+  {% if device.risk_level != 'not_assessed' %}<span>Risk score {{ device.risk_score | default(0) }} of 100</span>{% endif %}
   <span>{{ device.device_type | humanize }}</span>
   {% if device.hostname %}<span class="mono">{{ device.ip_address }}</span>{% endif %}
 </p>
 
 <h2>What to do</h2>
+{% if device.risk_level == 'not_assessed' %}
+<p>This device was not assessed, so this scan cannot say whether it is safe.
+{%- if device.not_assessed_reason %} Reason: {{ device.not_assessed_reason }}{% endif %}</p>
+{% endif %}
 {% if to_fix %}
 <ol class="fixes">
   {% for fix in to_fix %}
@@ -44,6 +48,8 @@
   </li>
   {% endfor %}
 </ol>
+{% elif device.risk_level == 'not_assessed' %}
+<p>If you can, fix the reason given above. Then run a full scan again.</p>
 {% elif skipped %}
 <p>The checks that ran found nothing to fix. Some checks did not run; they are listed below.</p>
 {% else %}
@@ -88,6 +94,7 @@
 
 <h2>Details</h2>
 <dl class="details">
+  {% if device.password_check %}<div><dt>Password check</dt><dd>{{ device.password_check | replace('Password check: ', '') }}</dd></div>{% endif %}
   <div><dt>IP address</dt><dd class="mono">{{ device.ip_address }}</dd></div>
   <div><dt>Hostname</dt><dd>{{ device.hostname or 'None reported' }}</dd></div>
   <div><dt>Type</dt><dd>{{ device.device_type | humanize }}</dd></div>

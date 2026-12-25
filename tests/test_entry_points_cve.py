@@ -127,7 +127,7 @@ def nvd(monkeypatch):
     Nvd.calls = []
     Nvd.error = None
 
-    def fake_get(url, params=None, headers=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None, **_kw):
         Nvd.calls.append(dict(params or {}))
         if Nvd.error is not None:
             raise Nvd.error
@@ -205,7 +205,7 @@ def test_cli_two_critical_cves_are_never_rated_medium(
     payload["vulnerabilities"].append(second)
     monkeypatch.setattr(
         requests, "get",
-        lambda url, params=None, headers=None, timeout=None: (
+        lambda url, params=None, headers=None, timeout=None, **_kw: (
             nvd.calls.append(dict(params or {})) or _NvdResponse(payload)
         ),
     )
@@ -241,7 +241,7 @@ def test_cli_says_so_when_lookup_ran_and_found_nothing(
 ):
     monkeypatch.setattr(
         requests, "get",
-        lambda url, params=None, headers=None, timeout=None:
+        lambda url, params=None, headers=None, timeout=None, **_kw:
             _NvdResponse({"vulnerabilities": []}),
     )
 
@@ -437,7 +437,7 @@ def test_cli_unmapped_product_uses_keyword_search_labelled_lower_confidence(
     )
     monkeypatch.setattr(
         requests, "get",
-        lambda url, params=None, headers=None, timeout=None: (
+        lambda url, params=None, headers=None, timeout=None, **_kw: (
             nvd.calls.append(dict(params or {})) or _NvdResponse(
                 {"vulnerabilities": [{"cve": {
                     "id": "CVE-2019-11111",

@@ -77,7 +77,7 @@ def _patch_get(monkeypatch, payload):
     """Patch requests.get to record calls and return a canned payload."""
     calls = []
 
-    def fake_get(url, params=None, headers=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None, **_kw):
         calls.append({"url": url, "params": params or {}, "headers": headers or {}})
         return FakeResponse(payload)
 
@@ -228,7 +228,7 @@ def test_cpe_rejected_by_nvd_falls_back_to_keyword_search(monkeypatch):
     # unavailable" for that service on every scan; ask by keyword instead.
     calls = []
 
-    def fake_get(url, params=None, headers=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None, **_kw):
         calls.append(dict(params or {}))
         if "cpeName" in (params or {}):
             return FakeResponse({}, status=404)
@@ -290,7 +290,9 @@ def test_keyword_fallback_matches_the_whole_version_not_a_prefix(monkeypatch):
              cpe_criteria="cpe:2.3:a:vendor:thing:2.4.49:*:*:*:*:*:*:*")
     ))
 
-    assert cve_lookup.lookup_cves("thing", "2.4.4", None) == []
+    # Nothing left after the filter means "not checked", never clean (#43).
+    with pytest.raises(cve_lookup.CveNotListedError):
+        cve_lookup.lookup_cves("thing", "2.4.4", None)
 
 
 def test_keyword_fallback_filters_out_non_matching_version(monkeypatch):
@@ -430,14 +432,14 @@ _CPE = "cpe:2.3:a:x:x:1:*:*:*:*:*:*:*"
 
 
 def _raising_get(monkeypatch, exc):
-    def boom(url, params=None, headers=None, timeout=None):
+    def boom(url, params=None, headers=None, timeout=None, **_kw):
         raise exc
 
     monkeypatch.setattr(cve_lookup.requests, "get", boom)
 
 
 def _status_get(monkeypatch, status):
-    def fake_get(url, params=None, headers=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None, **_kw):
         return FakeResponse({}, status=status)
 
     monkeypatch.setattr(cve_lookup.requests, "get", fake_get)
@@ -487,7 +489,7 @@ def test_unparseable_response_raises_lookup_error(monkeypatch):
 
     monkeypatch.setattr(
         cve_lookup.requests, "get",
-        lambda url, params=None, headers=None, timeout=None: BadJson({}),
+        lambda url, params=None, headers=None, timeout=None, **_kw: BadJson({}),
     )
     with pytest.raises(cve_lookup.CveLookupError):
         cve_lookup.lookup_cves("x", "1", _CPE)
@@ -522,7 +524,7 @@ def test_cpe_rejected_and_keyword_finds_nothing_is_not_a_clean_result(
     # NVD does not know this exact version (HTTP 404 on the CPE name) and
     # the exact-version keyword search is empty. That is "could not
     # check", never "no CVEs": the keyword search misses range-based CVEs.
-    def fake_get(url, params=None, headers=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None, **_kw):
         if "cpeName" in (params or {}):
             return FakeResponse({}, status=404)
         return FakeResponse(_payload())

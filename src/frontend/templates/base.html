@@ -17,7 +17,7 @@
       <a href="/" class="site-name">IoT Scanner</a>
 
       <ul class="totals" aria-label="Devices by risk">
-        {% for level in ('critical', 'high', 'medium', 'low') %}
+        {% for level in ('critical', 'high', 'medium', 'low', 'not_assessed') %}
         <li>{{ severity(level) }} <strong id="count-{{ level }}">{{ risk_summary[level] if risk_summary else 0 }}</strong></li>
         {% endfor %}
       </ul>
@@ -92,6 +92,7 @@
           avoid it, turn on Dry Run or choose Quick.
         </p>
       </div>
+      <p id="settings-error" role="alert" class="hidden warning"></p>
       <button type="submit" class="button button-primary">Save Settings</button>
     </form>
   </section>

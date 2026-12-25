@@ -15,12 +15,15 @@ from urllib.parse import urlsplit
 from flask import Flask, render_template, jsonify, request, abort, Response, stream_with_context
 from werkzeug.exceptions import HTTPException
 
-from api import presentation
+from api import host_guard, presentation
+from scanner.port_scanner import parse_ports
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(db_config: Optional[dict] = None) -> Flask:
+def create_app(
+    db_config: Optional[dict] = None, web_host: str = "127.0.0.1"
+) -> Flask:
     """
     Flask application factory.
 
@@ -28,6 +31,8 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         db_config: Database connection parameters dict.
             For SQLite: {"db_type": "sqlite", "db_path": "iot_scanner.db"}
             For PostgreSQL: {"db_type": "postgresql", "host": ..., ...}
+        web_host: Address the server listens on. It decides which Host
+            headers are answered; see api.host_guard.
 
     Returns:
         Configured Flask app.
@@ -58,7 +63,22 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         from database.db_manager import DatabaseManager
         db = DatabaseManager(**app.config["DB_CONFIG"])
         db.connect()
+        # Creates the tables of a new database, which then reads as "no scan
+        # so far", and upgrades one from an older version.
+        db.initialize_schema()
         return db
+
+    @app.before_request
+    def guard_host() -> Optional[tuple[Response, int]]:
+        """Refuse hostnames that are not the dashboard's own (#48)."""
+        if host_guard.is_allowed(
+                request.headers.get("Host", ""), web_host,
+                int(request.environ["SERVER_PORT"]), request.is_secure):
+            return None
+        return jsonify({"error": (
+            "This address is not allowed. Open the dashboard at "
+            "http://localhost with its port, or add the name to "
+            "SCANNER_ALLOWED_HOSTS.")}), 403
 
     @app.before_request
     def guard_post_requests() -> Optional[tuple[Response, int]]:
@@ -93,9 +113,6 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         """Dashboard home page."""
         try:
             db = get_db()
-            # A new database has no tables yet. That means "no scan so far",
-            # not an error to show someone opening the page the first time.
-            db.initialize_schema()
             devices = db.get_all_devices()
             risk_summary = db.get_risk_summary()
             scan_history = db.get_scan_history(limit=5)
@@ -113,7 +130,8 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                 devices=[],
                 risk_summary={
                     "total_devices": 0, "critical": 0, "high": 0,
-                    "medium": 0, "low": 0, "avg_risk_score": 0,
+                    "medium": 0, "low": 0, "not_assessed": 0,
+                    "avg_risk_score": 0,
                     "most_vulnerable": None,
                 },
                 scan_history=[],
@@ -209,7 +227,6 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         # check-then-insert race across workers; acceptable at this scale.)
         try:
             guard_db = get_db()
-            guard_db.initialize_schema()
             if guard_db.get_active_scan():
                 guard_db.disconnect()
                 return jsonify({"error": "A scan is already running"}), 409
@@ -226,9 +243,7 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         raw_ports = str(saved.get("custom_ports") or "").strip()
         if raw_ports:
             try:
-                custom_ports = [
-                    int(p.strip()) for p in raw_ports.split(",") if p.strip()
-                ]
+                custom_ports = parse_ports(raw_ports)
             except ValueError:
                 logger.warning(
                     f"Ignoring invalid custom_ports setting: {raw_ports!r}"
@@ -257,6 +272,7 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                 from scanner.device_fingerprinting import DeviceFingerprinter
                 from scanner.vulnerability_checker import VulnerabilityChecker
                 from scanner.models import DeviceScanResult
+                from scanner.cve_status import cve_check_line
 
                 scan_start = time.time()
 
@@ -287,27 +303,29 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
                         # repeated scans don't re-query NVD for the same service.
                         vc_kwargs["cve_cache"] = CveCache(db)
                     vc = VulnerabilityChecker(**vc_kwargs)
+                    cve_status = ("skipped (dry run)" if dry_run
+                                  else "on" if enable_cve_lookup
+                                  else "skipped (turned off in Settings)")
 
                     for i, device in enumerate(devices, 1):
                         db.update_scan_progress(
                             scan_id,
                             f"Scanning device {i}/{total}: {device.ip_address}",
                         )
-                        try:
-                            port_result = ps.scan_device(
-                                device.ip_address, ports=custom_ports
-                            )
-                            fingerprint = fp_engine.fingerprint(device, port_result)
-                            vuln_report = vc.check(device, port_result, fingerprint)
-                            results.append(DeviceScanResult(
-                                device=device,
-                                port_scan=port_result,
-                                fingerprint=fingerprint,
-                                vulnerability_report=vuln_report,
-                            ))
-                        except Exception as e:
-                            logger.error(f"Scan error for {device.ip_address}: {e}")
-                            results.append(DeviceScanResult(device=device))
+                        r = DeviceScanResult(device=device)
+                        results.append(r)
+                        # Each step keeps what the others learned; one that
+                        # fails leaves the device "not assessed" (#41).
+                        r.port_scan = r.attempt(
+                            "port scan", lambda: ps.scan_device(
+                                device.ip_address, ports=custom_ports))
+                        r.fingerprint = r.attempt(
+                            "fingerprinting", lambda: fp_engine.fingerprint(
+                                device, r.port_scan))
+                        r.vulnerability_report = r.attempt(
+                            "vulnerability check", lambda: vc.check(
+                                device, r.port_scan, r.fingerprint))
+                        r.cve_check = cve_check_line(r, cve_status)
                 else:
                     results = [DeviceScanResult(device=d) for d in devices]
 
@@ -359,6 +377,12 @@ def create_app(db_config: Optional[dict] = None) -> Flask:
         """POST /api/settings - Persist scan settings."""
         from api import config
         data = request.get_json(silent=True) or {}
+        ports = str(data.get("custom_ports") or "").strip()
+        if ports:
+            try:
+                parse_ports(ports)
+            except ValueError as e:
+                return jsonify({"error": f"Custom ports: {e}"}), 400
         try:
             config.save(data)
         except Exception as e:

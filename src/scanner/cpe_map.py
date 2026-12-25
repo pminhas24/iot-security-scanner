@@ -23,6 +23,10 @@ from typing import Optional
 PRODUCT_CPES: dict[str, tuple[str, str]] = {
     # SSH servers
     "openssh": ("openbsd", "openssh"),
+    # NVD has no separate entry for Microsoft's port. It follows upstream's
+    # numbering loosely, so its matches are reported as lower confidence
+    # (see VulnerabilityChecker._mark_windows_build).
+    "openssh for windows": ("openbsd", "openssh"),
     "dropbear": ("dropbear_ssh_project", "dropbear_ssh"),
     "libssh": ("libssh", "libssh"),
     # Web servers
@@ -95,7 +99,9 @@ def build_cpe(product: str, version: str) -> Optional[str]:
     if mapped is None:
         return None
     parts = split_version((version or "").strip())
-    if parts is None:
+    # A major version alone ("Apache/2") would only ever match CVEs recorded
+    # against exactly "2", and come back looking clean.
+    if parts is None or "." not in parts[0]:
         return None
     vendor, cpe_product = mapped
     cpe_version, update = parts

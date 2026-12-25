@@ -52,7 +52,8 @@ a = Analysis(
     [os.path.join(SRC, 'cli.py')],
     pathex=[SRC],
     binaries=[],
-    datas=[],
+    # Vendor names for MAC addresses (scanner/arp_table.py).
+    datas=[(os.path.join(SRC, 'scanner', 'mac_vendors.txt.gz'), 'scanner')],
     hiddenimports=HEAVY_SCAN_ONLY_IMPORTS,
     hookspath=[],
     hooksconfig={},

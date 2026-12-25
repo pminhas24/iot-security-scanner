@@ -92,22 +92,22 @@
           {% if to_fix %}
             {{ to_fix[0].title }}
             {% if to_fix | length > 1 %}<span class="sub">and {{ to_fix | length - 1 }} more</span>{% endif %}
-          {% elif scan and scan.scan_type == 'discovery' %}
-            <span class="quiet">Not checked</span>
+          {% elif device.risk_level == 'not_assessed' %}
+            <span class="quiet">Not assessed</span>
           {% else %}
             <span class="quiet">Nothing found</span>
           {% endif %}
           {# A failed NVD lookup scores nothing, so say so here: without
              this a device that was never checked would read as clean. #}
           {% if device.vulnerabilities | selectattr('vuln_type', 'equalto', 'cve_lookup_unavailable') | list %}
-          <span class="sub" title="The CVE lookup did not complete for at least one service on this device. Open the device for details, then scan again.">CVE check incomplete</span>
+          <span class="sub" title="The CVE lookup did not complete for at least one service on this device. Open the device for details.">CVE check incomplete</span>
           {% endif %}
         </td>
         <td role="cell" class="cell-ports">
           {%- if device.ports %}<span class="mono">{{ device.ports | map(attribute='port') | join(', ') }}</span>
           {%- else %}<span class="quiet">None found</span>{% endif -%}
         </td>
-        <td role="cell" class="cell-score num"><span class="score-label">Score </span>{{ device.risk_score | default(0) }}</td>
+        <td role="cell" class="cell-score num"><span class="score-label">Score </span>{% if device.risk_level == 'not_assessed' %}<span class="quiet">None</span>{% else %}{{ device.risk_score | default(0) }}{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
