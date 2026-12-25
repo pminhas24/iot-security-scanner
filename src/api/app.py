@@ -20,6 +20,14 @@ from scanner.port_scanner import parse_ports
 
 logger = logging.getLogger(__name__)
 
+# How often a running scan gives a sign of life. Well below
+# database.db_manager.DEAD_AFTER_SECONDS, after which it is written off.
+HEARTBEAT_SECONDS = 10
+
+
+class ScanWrittenOff(Exception):
+    """This scan was marked as failed from outside while it was running."""
+
 
 def create_app(
     db_config: Optional[dict] = None, web_host: str = "127.0.0.1"
@@ -58,6 +66,9 @@ def create_app(
     # Scan state (running / progress / completed) lives in the database, not
     # in process memory, so it is shared across Gunicorn workers.
 
+    # Scans this process is running itself, which are therefore not dead.
+    own_scans: set[int] = set()
+
     def get_db():
         """Get a DatabaseManager instance."""
         from database.db_manager import DatabaseManager
@@ -66,6 +77,7 @@ def create_app(
         # Creates the tables of a new database, which then reads as "no scan
         # so far", and upgrades one from an older version.
         db.initialize_schema()
+        db.fail_dead_scans(alive=own_scans)
         return db
 
     @app.before_request
@@ -116,12 +128,16 @@ def create_app(
             devices = db.get_all_devices()
             risk_summary = db.get_risk_summary()
             scan_history = db.get_scan_history(limit=5)
+            shown_scan = db.get_latest_scan()
             db.disconnect()
             return render_template(
                 "index.html",
                 devices=devices,
                 risk_summary=risk_summary,
                 scan_history=scan_history,
+                shown_scan=shown_scan,
+                scan_running=any(
+                    s["status"] == "running" for s in scan_history),
             )
         except Exception as e:
             logger.error(f"Dashboard error: {e}")
@@ -163,7 +179,7 @@ def create_app(
 
     @app.route("/api/devices")
     def api_devices():
-        """GET /api/devices - List all devices from most recent scan."""
+        """GET /api/devices - List all devices from the latest completed scan."""
         try:
             db = get_db()
             devices = db.get_all_devices()
@@ -187,11 +203,18 @@ def create_app(
 
     @app.route("/api/vulnerabilities")
     def api_vulnerabilities():
-        """GET /api/vulnerabilities - All vulnerabilities, optional ?severity= filter."""
+        """
+        GET /api/vulnerabilities - Findings from each device's latest scan.
+
+        ?severity= filters them. ?history=1 adds those from earlier scans,
+        which may have been fixed since.
+        """
         try:
             db = get_db()
             severity = request.args.get("severity")
-            vulns = db.get_vulnerabilities(severity=severity)
+            vulns = db.get_vulnerabilities(
+                severity=severity,
+                history=request.args.get("history") in ("1", "true"))
             db.disconnect()
             return jsonify({"vulnerabilities": vulns, "count": len(vulns)})
         except Exception as e:
@@ -223,16 +246,6 @@ def create_app(
 
         Returns immediately; scan runs in background thread.
         """
-        # Reject concurrent scans by checking DB state. (There is a small
-        # check-then-insert race across workers; acceptable at this scale.)
-        try:
-            guard_db = get_db()
-            if guard_db.get_active_scan():
-                guard_db.disconnect()
-                return jsonify({"error": "A scan is already running"}), 409
-        except Exception as e:
-            return jsonify({"error": str(e)}), 500
-
         data = request.get_json(silent=True) or {}
         network_range = data.get("network_range")
         scan_type = data.get("scan_type", "full")
@@ -254,19 +267,40 @@ def create_app(
         # Create the running scan row now so concurrent starts see it and
         # the SSE stream can report progress from the database immediately.
         try:
-            scan_id = guard_db.create_scan(
-                network_range or "auto-detect", scan_type
-            )
-            guard_db.disconnect()
+            guard_db = get_db()
+            try:
+                scan_id = guard_db.create_scan_if_idle(
+                    network_range or "auto-detect", scan_type)
+            finally:
+                guard_db.disconnect()
         except Exception as e:
             return jsonify({"error": str(e)}), 500
+        if scan_id is None:
+            return jsonify({"error": "A scan is already running"}), 409
+        own_scans.add(scan_id)
+        finished = threading.Event()
+
+        def give_signs_of_life() -> None:
+            """Runs beside the scan, as one device can take minutes."""
+            from database.db_manager import DatabaseManager
+            while not finished.wait(HEARTBEAT_SECONDS):
+                try:
+                    with DatabaseManager(**app.config["DB_CONFIG"]) as own_db:
+                        own_db.touch_scan(scan_id)
+                except Exception as e:
+                    logger.warning(f"Could not record that the scan is alive: {e}")
 
         def run_scan():
             from database.db_manager import DatabaseManager
             db = DatabaseManager(**app.config["DB_CONFIG"])
-            db.connect()
-            db.initialize_schema()
+
+            def still_ours() -> None:
+                if not db.touch_scan(scan_id):
+                    raise ScanWrittenOff
+
             try:
+                db.connect()
+                db.initialize_schema()
                 from scanner.network_discovery import NetworkDiscovery
                 from scanner.port_scanner import PortScanner
                 from scanner.device_fingerprinting import DeviceFingerprinter
@@ -308,6 +342,7 @@ def create_app(
                                   else "skipped (turned off in Settings)")
 
                     for i, device in enumerate(devices, 1):
+                        still_ours()
                         db.update_scan_progress(
                             scan_id,
                             f"Scanning device {i}/{total}: {device.ip_address}",
@@ -332,11 +367,14 @@ def create_app(
                 duration = time.time() - scan_start
                 db.update_scan_progress(scan_id, "Saving results...")
 
+                still_ours()
                 nr = network_range or nd.get_network_range()
                 db.complete_scan(
                     scan_id, results, duration, network_range=nr
                 )
 
+            except ScanWrittenOff:
+                logger.warning(f"Scan {scan_id} was written off; stopping it")
             except Exception as e:
                 logger.error(f"Background scan failed: {e}")
                 try:
@@ -344,10 +382,12 @@ def create_app(
                 except Exception as fe:
                     logger.error(f"Failed to record scan failure: {fe}")
             finally:
+                finished.set()
+                own_scans.discard(scan_id)
                 db.disconnect()
 
-        thread = threading.Thread(target=run_scan, daemon=True)
-        thread.start()
+        threading.Thread(target=run_scan, name="scan", daemon=True).start()
+        threading.Thread(target=give_signs_of_life, daemon=True).start()
 
         return jsonify({
             "status": "started",
@@ -405,29 +445,28 @@ def create_app(
         """GET /api/scan/stream - SSE stream of scan progress.
 
         Polls the database for scan-state changes so progress is visible
-        regardless of which worker is running the scan.
+        regardless of which worker is running the scan. Ends as soon as no
+        scan is running, also if that was so from the start.
         """
         def _generate():
             # One connection for the life of the stream; SELECTs run in
             # autocommit so each poll sees the latest committed progress.
             db = get_db()
             last_progress = None
-            scan_started = False
             try:
                 while True:
+                    db.fail_dead_scans(alive=own_scans)
                     state = db.get_scan_state()
                     progress = state["progress"]
                     running = state["running"]
-
-                    if running:
-                        scan_started = True
 
                     if progress != last_progress:
                         yield f"data: {json.dumps({'progress': progress, 'running': running})}\n\n"
                         last_progress = progress
 
-                    if scan_started and not running and last_progress is not None:
-                        yield "event: scan_complete\ndata: {\"done\": true}\n\n"
+                    if not running:
+                        done = json.dumps({"done": True, "status": state["status"]})
+                        yield f"event: scan_complete\ndata: {done}\n\n"
                         return
 
                     time.sleep(0.5)

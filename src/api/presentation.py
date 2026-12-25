@@ -330,24 +330,38 @@ def port_risk(device: dict, port: dict) -> tuple[str, str]:
 # The report at the top of the dashboard
 # ---------------------------------------------------------------------------
 
-def report(devices: list[dict], scan_history: list[dict]) -> dict:
+def report(
+    devices: list[dict],
+    scan_history: list[dict],
+    shown_scan: Optional[dict] = None,
+) -> dict:
     """
     The opening summary.
+
+    Args:
+        devices: The devices of shown_scan.
+        scan_history: The latest scans.
+        shown_scan: The latest scan that finished. It can be older than
+            everything in scan_history.
 
     Returns a dict with:
         state: "results", or why there are none: "none" (never scanned),
             "running", "failed" or "empty" (finished, nothing found).
-        scan: the latest scan row, or None.
+        scan: the scan the state is about, or None.
+        newer: a later scan that is running or failed, or None.
         headline: the opening sentences, for the "results" state.
         notes: further sentences for that state.
     """
-    scan = max(scan_history, key=lambda s: s["scan_id"], default=None)
+    latest = max(scan_history, key=lambda s: s["scan_id"], default=None)
+    scan = shown_scan or latest
+    newer = latest if latest and latest["scan_id"] != scan["scan_id"] else None
     if not devices:
         state = "none"
         if scan:
             state = {"running": "running", "failed": "failed"}.get(
                 scan.get("status") or "", "empty")
-        return {"state": state, "scan": scan, "headline": [], "notes": []}
+        return {"state": state, "scan": scan, "newer": newer,
+                "headline": [], "notes": []}
 
     levels = [str(d.get("risk_level") or "not_assessed").lower() for d in devices]
     unknown = levels.count("not_assessed")
@@ -412,6 +426,7 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
     return {
         "state": "results",
         "scan": scan,
+        "newer": newer,
         "headline": [f"{_plural(len(devices), 'device')} found.", verdict],
         "notes": notes,
     }

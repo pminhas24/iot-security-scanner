@@ -30,6 +30,12 @@ from .signatures import (
 
 logger = logging.getLogger(__name__)
 
+# Page titles that describe an error. Some devices send them with "200 OK".
+ERROR_TITLE = re.compile(
+    r"\b(error|not found|forbidden|unauthori[sz]ed|denied|bad request|"
+    r"bad gateway|unavailable|not allowed|timed? ?out)\b"
+    r"|^\W*[45]\d\d\b", re.IGNORECASE)
+
 
 class DeviceFingerprinter:
     """
@@ -337,9 +343,10 @@ class DeviceFingerprinter:
             if title_match:
                 title = title_match.group(1).strip()
                 info["title"] = title
-                # Try to extract model from title
-                model_info = self._extract_model_from_title(title)
-                info.update(model_info)
+                # The title of an error page describes the error.
+                if (response.status_code < 400
+                        and not ERROR_TITLE.search(title)):
+                    info.update(self._extract_model_from_title(title))
 
             # Check for WWW-Authenticate header (often reveals device type)
             www_auth = response.headers.get("WWW-Authenticate", "")

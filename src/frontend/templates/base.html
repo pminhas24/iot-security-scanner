@@ -105,7 +105,7 @@
     </div>
   </div>
 
-  <main id="content" class="page" tabindex="-1">
+  <main id="content" class="page" tabindex="-1"{% if scan_running %} data-scan-running{% endif %}>
     {% block content %}{% endblock %}
   </main>
 

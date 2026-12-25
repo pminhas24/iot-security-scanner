@@ -3,9 +3,19 @@
 {% block title %}Network report | IoT Scanner{% endblock %}
 
 {% block content %}
-{% set summary = report(devices, scan_history) %}
+{% set summary = report(devices, scan_history, shown_scan) %}
 {% set scan = summary.scan %}
 
+{% set newer = summary.newer %}
+{% if newer and newer.status == 'running' %}
+  <p class="lead" role="status">A new scan is running. Until it finishes, this page shows the results of the last completed one.</p>
+{% elif newer and newer.status == 'failed' %}
+  <p class="warning" role="status">
+    <strong>The latest scan did not finish.</strong>
+    {% if newer.progress %}The scanner reported: {{ newer.progress }}.{% endif %}
+    This page shows the last completed scan.
+  </p>
+{% endif %}
 {% if error %}
   <div role="alert">
     <h1>Your results could not be loaded.</h1>

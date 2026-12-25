@@ -135,6 +135,17 @@ function startScan() {
     });
 }
 
+function _followScan() {
+  document.getElementById('scan-btn').disabled = true;
+  document.getElementById('progress-container').classList.remove('hidden');
+  _connectSseStream();
+}
+
+// The page was opened while a scan was already running.
+if (document.getElementById('content').dataset?.scanRunning !== undefined) {
+  _followScan();
+}
+
 function _requestScan(body) {
   fetch('/api/scan/start', {
     method: 'POST',
@@ -147,9 +158,7 @@ function _requestScan(body) {
         alert(data.error);
         return;
       }
-      document.getElementById('scan-btn').disabled = true;
-      document.getElementById('progress-container').classList.remove('hidden');
-      _connectSseStream();
+      _followScan();
     });
 }
 
@@ -170,7 +179,9 @@ function _connectSseStream() {
 
   evtSource.onerror = function () {
     evtSource.close();
-    document.getElementById('progress-text').textContent = 'Scan interrupted — check logs.';
+    document.getElementById('progress-text').textContent =
+      'The page lost contact with the scanner. The scan may still be running: ' +
+      'refresh this page to check.';
     document.getElementById('scan-btn').disabled = false;
   };
 }

@@ -466,6 +466,9 @@ tailwindcss -i src/frontend/styles/app.css -o src/frontend/static/app.css --mini
 ```bash
 curl http://localhost:5000/api/devices
 curl http://localhost:5000/api/vulnerabilities?severity=critical
+
+# Findings from each device's latest scan by default; add earlier scans with
+curl http://localhost:5000/api/vulnerabilities?history=1
 curl http://localhost:5000/api/risk-summary
 curl -X POST -H "Content-Type: application/json" -d '{}' http://localhost:5000/api/scan/start
 ```
