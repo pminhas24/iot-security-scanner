@@ -580,3 +580,10 @@ def test_a_failed_password_check_is_listed_once(monkeypatch):
                              "port": v.port, "details": v.details}
                             for v in report.vulnerabilities]})
     assert len(gaps) == 1
+
+
+def test_a_cve_check_skipped_on_the_command_line_is_named():
+    device = {"risk_level": "low", "vulnerabilities": [],
+              "cve_check": "CVE check: skipped (--no-cve-lookup)"}
+    notes = " ".join(presentation.report([device], [])["notes"])
+    assert "known CVEs were not looked up" in notes

@@ -387,7 +387,7 @@ const context = {
   EventSource: function () { this.addEventListener = () => {}; },
   fetch: async (url, options) => {
     if (options) posts.push(url);
-    return { json: async () => url === '/api/settings' ? settings : {} };
+    return { ok: true, status: 200, json: async () => url === '/api/settings' ? settings : {} };
   },
 };
 vm.createContext(context);

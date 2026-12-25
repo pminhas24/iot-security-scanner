@@ -48,9 +48,19 @@ function _updatePasswordWarning() {
   document.getElementById(id).addEventListener('change', _updatePasswordWarning);
 });
 
+// Until the saved settings are in the form, saving it would replace them with
+// the page's own defaults.
+let _settingsLoaded = false;
+const SETTINGS_NOT_LOADED = 'Your saved settings could not be loaded, so they ' +
+  'cannot be changed now. Close Settings and open it again.';
+
 function _loadSettings() {
+  _settingsLoaded = false;
   fetch('/api/settings')
-    .then(r => r.json())
+    .then(r => {
+      if (!r.ok) throw new Error(`error ${r.status}`);
+      return r.json();
+    })
     .then(s => {
       document.getElementById('setting-subnet').value = s.subnet || '';
       document.getElementById('setting-depth').value = s.scan_depth || 'full';
@@ -58,18 +68,26 @@ function _loadSettings() {
       document.getElementById('setting-dryrun').checked = !!s.dry_run;
       document.getElementById('setting-cve').checked = !!s.enable_cve_lookup;
       _updatePasswordWarning();
+      _settingsLoaded = true;
+      _showSettingsError('');
       if (!s.subnet) {
         fetch('/api/network/detect')
           .then(r => r.json())
           .then(d => {
             if (d.subnet) document.getElementById('setting-subnet').value = d.subnet;
-          });
+          })
+          .catch(() => {});  // only a suggestion
       }
-    });
+    })
+    .catch(() => _showSettingsError(SETTINGS_NOT_LOADED));
 }
 
 function saveSettings(e) {
   e.preventDefault();
+  if (!_settingsLoaded) {
+    _showSettingsError(SETTINGS_NOT_LOADED);
+    return;
+  }
   const settings = {
     subnet: document.getElementById('setting-subnet').value.trim(),
     scan_depth: document.getElementById('setting-depth').value,

@@ -66,6 +66,7 @@ Click **Settings** in the top-right corner to adjust:
 | Scan depth | Full | Full runs all checks; Quick checks ports and known CVEs but never tests passwords |
 | Custom ports | — | Override the default port list (comma-separated) |
 | Dry Run | On | Password tests and CVE lookups only run when this is off. While it is on, the password tests are listed but no login is attempted; discovery and port scanning still connect to devices |
+| Check known CVEs | On | Looks up each identified service in the public NVD database. It sends only the product name and version |
 
 ---
 

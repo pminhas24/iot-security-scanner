@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 from pathlib import Path
 
 _DEFAULTS = {
@@ -40,5 +41,13 @@ def save(settings: dict) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
     clean = {k: v for k, v in settings.items() if k in _DEFAULTS}
-    with open(p, "w") as f:
-        json.dump(clean, f, indent=2)
+    # Written next to the old file and swapped in, so that a save that fails
+    # half-way (a full disk) leaves the old settings as they were.
+    handle, temporary = tempfile.mkstemp(dir=p.parent, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w") as f:
+            json.dump(clean, f, indent=2)
+        os.replace(temporary, p)
+    except BaseException:
+        os.unlink(temporary)
+        raise

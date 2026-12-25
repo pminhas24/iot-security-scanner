@@ -106,7 +106,7 @@ Scores are capped at 100. The final score maps to a risk level:
 
 A device that locks after a few wrong passwords must not be locked by a scan, so the limits come first:
 
-- At most **3 failed logins per device**, counted across SSH, Telnet and web logins, with 2 seconds between attempts.
+- At most **3 failed logins per device**, counted across SSH, Telnet and HTTP Basic logins, with 2 seconds between attempts.
 - The pairs are `admin/admin`, `root/root` and `pi/raspberry`, in that order. Services are tested in the order SSH, Telnet, HTTP.
 - On Telnet and HTTP a **made-up login** goes first and counts as one of the 3. A service that accepts it would accept anything, so it is reported as inconclusive and not as a default password. That leaves room for the first two pairs. After any accepted pair, the same user name is sent with a random password, and the pair is reported only if that is refused.
 - SSH that only takes keys, and a web server that answers 403, 423 (locked) or 429 (too many requests), are left alone at once.
@@ -256,7 +256,7 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
   - *Finding devices:* an address with nothing on it takes about 2.5 seconds (5 probe ports × 0.5 s), so a full /24 (254 addresses) takes around 10 minutes. The CLI prints progress (`64/254 addresses checked, 3 device(s) found`) and each device as it is found.
   - *Port scan:* up to about 4.5 seconds per device with the default 9 ports.
   - *Identifying services:* one extra connection per open port, up to about 1 second for a port that sends nothing.
-  - *Default-password tests:* a few seconds per SSH, Telnet or web login service, by design.
+  - *Default-password tests:* a few seconds per SSH, Telnet or HTTP Basic login service, by design.
   - *CVE lookup:* about 6 seconds per distinct service without an NVD API key, under 1 second with one. If NVD is unreachable, up to 30 seconds for each of the first 3 failed lookups, then no more.
   - *Overall:* a full check of a typical home /24 takes roughly 10 to 20 minutes. Scanning one device with `-t` takes well under a minute.
 - **Web dashboard scan triggers** dispatch scans as a **daemon background thread**, returning immediately with a "started" response. A running-scan record in the database prevents concurrent overlapping scans (a second start request gets HTTP 409).
@@ -504,6 +504,7 @@ Router, Camera, Printer, Smart Speaker, Smart Display, Smart Home Hub, Smart App
 iot-security-scanner/
 ├── src/
 │   ├── cli.py                        # Unified CLI entry point
+│   ├── self_test.py                  # --self-test: do the bundled libraries work?
 │   ├── scanner/
 │   │   ├── network_discovery.py      # Phase 1: stdlib TCP ping sweep, host enumeration
 │   │   ├── tcp_probe.py              # Shared TCP probe (open / closed / refused) and banner reader
@@ -514,6 +515,9 @@ iot-security-scanner/
 │   │   ├── device_fingerprinting.py  # Phase 3: layered device classification
 │   │   ├── signatures.py             # Vendor/hostname/HTTP/port signature tables (130+ entries)
 │   │   ├── vulnerability_checker.py  # Phase 4: Credential tests, risk scoring
+│   │   ├── device_http.py            # Limited HTTP requests to scanned devices
+│   │   ├── cpe_map.py                # Product name → NVD product name
+│   │   ├── cve_status.py             # The `CVE check:` line
 │   │   ├── cve_lookup.py             # NVD API 2.0 lookup
 │   │   ├── cve_cache.py              # Database-backed cache in front of the NVD lookup
 │   │   └── models.py                 # Dataclasses: PortInfo, VulnerabilityReport, etc.
@@ -521,6 +525,7 @@ iot-security-scanner/
 │   │   └── db_manager.py             # Phase 5: SQLite CRUD + query methods
 │   ├── api/
 │   │   ├── app.py                    # Phase 6: Flask routes (HTML + REST API)
+│   │   ├── host_guard.py             # Refuses requests under an unknown host name
 │   │   ├── presentation.py           # Dashboard wording and ordering of findings
 │   │   └── config.py                 # Dashboard settings (JSON file)
 │   └── frontend/

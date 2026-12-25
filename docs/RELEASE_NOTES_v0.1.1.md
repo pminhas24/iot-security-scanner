@@ -1,8 +1,8 @@
 # IoT Security Scanner v0.1.1
 
 A bug-fix release of the standalone Windows command-line scanner. A check that
-failed or never ran no longer looks like a clean result, so if you used v0.1.0,
-scan again with this version. Download one
+failed or never ran is now shown as such, so if you used v0.1.0, scan again with
+this version. Download one
 file, `iot-scanner.exe`, and run it. No Python, Nmap, or driver installation is
 needed, and it does not need administrator rights.
 
@@ -73,8 +73,8 @@ needed, and it does not need administrator rights.
   rated at least high (lower-confidence CVE findings excepted, see below).
 - **Save results** to a JSON file or a local SQLite database.
 
-**Not in the exe:** the web dashboard. `iot-scanner.exe --web` prints a "not
-available" message and exits. The dashboard runs from source or Docker; see the
+**Not in the exe:** the web dashboard. `iot-scanner.exe --web` says that the
+dashboard could not start, and exits. The dashboard runs from source or Docker; see the
 README.
 
 ## How to run it

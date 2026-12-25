@@ -251,9 +251,9 @@ These **are failures**:
 
 - [ ] **4.4** Run one **real** SSH password check. This step is required: it is
   the only step that proves the exe's SSH check works against a real device.
-  Every other scan in this checklist is a dry run, which never logs in. The
-  scripts also run `iot-scanner.exe --self-test`, which proves that the SSH
-  library loads, but it opens no connection and does not replace this step.
+  The dry runs never log in. The scripts also run
+  `iot-scanner.exe --self-test`, which proves that the SSH library loads, but
+  it opens no connection and does not replace this step.
 
   Pick one device **you own** that has SSH switched on — in the output of step
   4.2 it shows `22/tcp` under `Open Ports` (often a NAS, a Raspberry Pi, or a
@@ -266,8 +266,8 @@ These **are failures**:
 
   Be aware of what this does: it attempts logins on that device using
   well-known default passwords such as `admin`/`admin`, a couple of seconds
-  apart, and stops after 3 failures in a row. The device may log the attempts.
-  The `-v` flag makes the output long and it shows the passwords being tried;
+  apart, and stops after 3 failed logins on the device. The device may log the attempts.
+  The `-v` flag makes the output long and it shows the user names being tried;
   that is expected. Because this is not a dry run, it also looks the device's
   SSH software up in the NVD vulnerability database, which sends that software's
   name and version (nothing else) to `services.nvd.nist.gov`. That lookup is on
@@ -382,7 +382,7 @@ These **are failures**:
     Linux machine or Raspberry Pi: the device may already be patched.
   - `... checked, no known CVEs found` is **not** a failure; it is normal for
     up-to-date software.
-  - `no service version identified ...` is also normal for devices that do not
+  - `N open port(s) not identified, so NOT checked` is also normal for devices that do not
     announce what they run.
   - `INCOMPLETE - lookup unavailable ...` on a machine where step 4.5 passed
     means NVD was busy; it is not a failure of the exe.

@@ -398,6 +398,9 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
             notes.append("This was a quick scan, so passwords were not tested.")
         if says("cve_check", "turned off in Settings"):
             notes.append("The known-CVE check is turned off in Settings.")
+        if says("cve_check", "--no-cve-lookup"):
+            notes.append("This scan was run with --no-cve-lookup, so known CVEs "
+                         "were not looked up.")
     # Besides what was left out on purpose, and is named above.
     partial = sum(
         any(not gap["details"].startswith(("skipped", "Would test"))
