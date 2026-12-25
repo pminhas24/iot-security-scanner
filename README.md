@@ -6,6 +6,19 @@ A modular, automated security assessment platform for discovering and auditing I
 
 ---
 
+## Download and Run (Windows)
+
+No Python, no installation, no commands.
+
+1. Download `iot-scanner.exe` from the [Releases page](https://github.com/pminhas24/iot-security-scanner/releases) and double-click it. (The dashboard is in the exe from v0.2.0 on.)
+2. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**. It does this because the program is not signed. [Check the download](#more-about-the-exe) first if you want to be sure.
+3. The dashboard opens in your browser. Check that the network it shows is yours and press **Scan My Network**.
+4. To stop, close the small window that opened with it.
+
+The first scan is a **dry run**: it finds your devices but tries no passwords and looks up no known flaws. Turn Dry Run off in **Settings** for the full check. Only scan a network you own or have permission to test.
+
+---
+
 ## Description
 
 IoT Security Scanner performs end-to-end security assessment of network-connected devices through a six-phase pipeline: host discovery, port scanning, device fingerprinting, vulnerability detection, database persistence, and a live web dashboard. It identifies exposed services, classifies device types, tests for default credentials, and produces a prioritized risk report — all from a unified CLI or browser interface.
@@ -259,7 +272,7 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
   - *Default-password tests:* a few seconds per SSH, Telnet or HTTP Basic login service, by design.
   - *CVE lookup:* about 6 seconds per distinct service without an NVD API key, under 1 second with one. If NVD is unreachable, up to 30 seconds for each of the first 3 failed lookups, then no more.
   - *Overall:* a full check of a typical home /24 takes a few minutes, mostly spent on the devices it finds. Scanning one device with `-t` takes well under a minute.
-- **Web dashboard scan triggers** dispatch scans as a **daemon background thread**, returning immediately with a "started" response. A running-scan record in the database prevents concurrent overlapping scans (a second start request gets HTTP 409).
+- **Web dashboard scan triggers** dispatch scans as a **daemon background thread**, returning immediately with a "started" response. A lock file next to the database prevents overlapping scans (a second start request gets HTTP 409), and a second lock makes sure that only one scan at a time, from the dashboard or the command line, tests passwords.
 - **Credential testing** is deliberately rate-limited (2-second delay between attempts, 5-attempt cap and 3-failure lockout per service, and at most 3 failed logins per device across all its services) to protect target devices from accidental denial of service.
 
 ---
@@ -279,26 +292,24 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 
 ---
 
-## Download and Run (Windows, no Python needed)
+## More About the Exe
 
-A standalone `iot-scanner.exe` is published on the [Releases page](https://github.com/pminhas24/iot-security-scanner/releases). It contains the dashboard and everything in [Usage](#usage).
+The [Releases page](https://github.com/pminhas24/iot-security-scanner/releases) also has `iot-scanner.exe.sha256`. To check that the download is the published file, compare the two hashes in PowerShell:
 
-**Stopping a scan with Ctrl+C** keeps what was found so far: it is printed, and saved if you used `-o` or `--save-db`, marked as incomplete (`"scan_incomplete": true` on every device in the JSON file). Devices that were not checked yet are listed as not assessed. The exit code is 130. The dashboard goes on showing the last completed scan and says that a later one was stopped.
+```powershell
+Get-FileHash .\iot-scanner.exe -Algorithm SHA256
+Get-Content .\iot-scanner.exe.sha256
+```
 
-**Changed in v0.2.0:** started without any option, for example with a double-click, the program opens the dashboard in your browser. Before, it searched your network from the command line; use `-r` with your range for that. With any option it works as before. The exe keeps its results and settings in `%LOCALAPPDATA%\IoTScanner`, also for `--save-db` without `--db-path`.
+**Without options it opens the dashboard** (from v0.2.0 on; before, it searched your network from the command line). The dashboard can only be opened on this computer. It uses port 5000, or another one if that is taken, and starting the exe again opens the page that is already running.
 
-1. Download `iot-scanner.exe` and `iot-scanner.exe.sha256` from the latest release.
-2. Verify the download in PowerShell — the two hashes must match:
-   ```powershell
-   Get-FileHash .\iot-scanner.exe -Algorithm SHA256
-   Get-Content .\iot-scanner.exe.sha256
-   ```
-3. Run it from PowerShell or Command Prompt, using the same flags as `python src/cli.py`:
-   ```powershell
-   .\iot-scanner.exe -r 192.168.1.0/24 -p --fingerprint --vuln-check --dry-run -o results.json
-   ```
+**With any option it is the command-line tool** described under [Usage](#usage). Use `.\iot-scanner.exe` instead of `python src/cli.py`:
 
-The exe is unsigned, so Windows SmartScreen may show "Windows protected your PC" on first run: click **More info**, then **Run anyway**. The release notes list the known limitations.
+```powershell
+.\iot-scanner.exe -r 192.168.1.0/24 -p --fingerprint --vuln-check --dry-run -o results.json
+```
+
+**Results and settings** are in `%LOCALAPPDATA%\IoTScanner`, also for `--save-db` without `--db-path`. Delete that folder to remove them.
 
 ---
 
@@ -316,8 +327,10 @@ cd iot-security-scanner
 # Install dependencies
 pip install -r requirements.txt
 
-# Optional: install the project itself (needed to run the test suite)
+# Optional: run the test suite
+pip install -r requirements-dev.txt
 pip install -e .
+pytest tests/
 ```
 
 ---
@@ -338,6 +351,8 @@ python src/cli.py -t 192.168.1.100
 # Quick scan (discovery + ports in one pass)
 python src/cli.py -q -r 192.168.1.0/24
 ```
+
+**Stopping a scan with Ctrl+C** keeps what was found so far: it is printed, and saved if you used `-o` or `--save-db`, marked as incomplete (`"scan_incomplete": true` on every device in the JSON file). Devices that were not fully checked are listed as not assessed, unless a problem was already found. The exit code is 130. The dashboard goes on showing the last completed scan and says that a later one was stopped.
 
 ### Full Assessment Pipeline
 
@@ -511,6 +526,9 @@ Router, Camera, Printer, Smart Speaker, Smart Display, Smart Home Hub, Smart App
 iot-security-scanner/
 ├── src/
 │   ├── cli.py                        # Unified CLI entry point
+│   ├── launcher.py                   # Started without options: opens the dashboard
+│   ├── app_paths.py                  # Where results and settings are kept
+│   ├── file_lock.py                  # One scan, and one dashboard, at a time
 │   ├── self_test.py                  # --self-test: do the bundled libraries work?
 │   ├── scanner/
 │   │   ├── network_discovery.py      # Phase 1: stdlib TCP ping sweep, host enumeration
@@ -533,6 +551,7 @@ iot-security-scanner/
 │   ├── api/
 │   │   ├── app.py                    # Phase 6: Flask routes (HTML + REST API)
 │   │   ├── host_guard.py             # Refuses requests under an unknown host name
+│   │   ├── network_range.py          # Only private ranges may be scanned
 │   │   ├── presentation.py           # Dashboard wording and ordering of findings
 │   │   └── config.py                 # Dashboard settings (JSON file)
 │   └── frontend/
@@ -547,6 +566,7 @@ iot-security-scanner/
 ├── pyproject.toml
 ├── Dockerfile
 ├── docker-compose.yml
+├── requirements-dev.txt              # Adds pytest and flake8
 └── requirements.txt
 ```
 
@@ -558,7 +578,7 @@ iot-security-scanner/
 |---|---|
 | Default Credential Testing | Tries `admin/admin`, `root/root` and `pi/raspberry`, in that order, on SSH, Telnet and HTTP Basic Auth, and stops at 3 failed logins per device. See [What the password check tries](#what-the-password-check-tries) |
 | Dangerous Protocol Detection | Flags Telnet (CRITICAL), FTP (HIGH), RTSP (HIGH), HTTP (MEDIUM) |
-| Context-Aware Severity | Telnet is never downgraded. For other ports, severity downgraded when a port is expected for the identified device type (never when only the MAC vendor suggests that type) |
+| Context-Aware Severity | Telnet is never downgraded. For other ports, severity downgraded when a port is expected for the identified device type, if that type has a confidence of at least 0.7 (never when only the MAC vendor suggests it) |
 | Banner Grabbing | HTTP `Server` headers and page titles extracted for fingerprinting |
 | UPnP Enumeration | Unicast M-SEARCH to the device and device description XML parsing, when a UPnP port is found open |
 | Service Version Detection | Product and version read from SSH, FTP and plain-HTTP banners during a vulnerability check |
@@ -586,7 +606,6 @@ iot-security-scanner/
 ## Future Improvements
 
 - Identify services behind TLS and on non-standard ports, so more of a device can be checked against CVEs
-- Concurrent scanning to cut sweep time
 - MQTT broker interaction testing (unauthenticated subscribe/publish checks)
 - CoAP active probing (`GET /.well-known/core` resource discovery)
 - Scheduled recurring scans with change-detection alerts

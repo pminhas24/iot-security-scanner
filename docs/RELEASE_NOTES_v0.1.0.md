@@ -16,7 +16,7 @@ needed, and it does not need administrator rights.
   default) and flag risky ones such as Telnet, FTP and unencrypted HTTP.
 - **Classify devices** (router, camera, printer, and so on) from hostnames,
   web server headers and open ports.
-- **Check for default passwords** on SSH, Telnet and web logins. It tries at
+- **Check for default passwords** on SSH, Telnet and HTTP Basic logins. It tries at
   most 5 passwords per service, waits between attempts and stops after 3
   failures in a row, to reduce the risk of locking an account.
 - **Check for known vulnerabilities (CVEs).** It reads what software and version

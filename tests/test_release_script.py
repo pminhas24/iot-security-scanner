@@ -81,8 +81,8 @@ def _version() -> str:
     ).group(1)
 
 
-def test_version_is_0_1_1() -> None:
-    assert _version() == '0.1.1'
+def test_version_is_0_2_0() -> None:
+    assert _version() == '0.2.0'
 
 
 def test_artifact_name_takes_its_version_from_the_project() -> None:
@@ -101,11 +101,12 @@ def test_release_notes_exist_for_the_version_without_a_made_up_hash() -> None:
     # Only HTTP Basic auth is tested, not login forms.
     assert 'web logins' not in text.lower()
     assert 'HTTP Basic' in text
-    for changed in ('OpenSSH for Windows', 'Not assessed', 'pi/raspberry', 'MAC'):
+    for changed in ('Double-click', 'LOCALAPPDATA', 'Dry Run', 'without any option',
+                    'pi/raspberry', 'MAC'):
         assert changed in text
 
 
-@pytest.mark.parametrize('version', ['0.1.0', '0.1.1'])
+@pytest.mark.parametrize('version', ['0.1.0', '0.1.1', '0.2.0'])
 def test_release_notes_cover_required_topics(version) -> None:
     text = _read('docs', f'RELEASE_NOTES_v{version}.md')
     for required in (

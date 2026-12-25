@@ -1,7 +1,7 @@
 name: Build Windows exe
 
-# Builds the standalone scan-only iot-scanner.exe on a Windows runner,
-# checks that it starts and that the frozen build really fingerprints a
+# Builds the standalone iot-scanner.exe on a Windows runner, checks that
+# it starts, that the dashboard works in it, and that the frozen build really fingerprints a
 # service and reports CVEs, then saves the exe and its SHA-256 as a
 # downloadable artifact.
 #
@@ -47,11 +47,12 @@ jobs:
           $missing = @()
           foreach ($m in @('scanner.cve_lookup', 'scanner.cve_cache', 'scanner.cpe_map',
                            'scanner.vulnerability_checker', 'requests', 'paramiko',
-                           'cryptography', 'bcrypt', 'nacl')) {
+                           'cryptography', 'bcrypt', 'nacl', 'launcher', 'flask',
+                           'api.app', 'api.network_range')) {
             if ($toc -notmatch "'$([regex]::Escape($m))'") { $missing += $m }
           }
           if ($missing) { throw "Not bundled in the exe: $($missing -join ', ')" }
-          Write-Host "OK: CVE lookup, SSH (paramiko) and their dependencies are bundled."
+          Write-Host "OK: CVE lookup, SSH (paramiko) and their dependencies and the dashboard are bundled."
           if ((Get-Content build\iot-scanner\PKG-00.toc -Raw) -notmatch 'mac_vendors\.txt\.gz') {
             throw "The MAC vendor names are not bundled in the exe"
           }

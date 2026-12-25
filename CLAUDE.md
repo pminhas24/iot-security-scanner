@@ -13,10 +13,10 @@ owners and small business owners. Goal: deployed, publicly accessible, productio
   Nothing is loaded from a CDN: htmx, the fonts and the built stylesheet are in `src/frontend/static/`
 - **Scanning:** pure Python, TCP connects with the stdlib `socket` module plus the system's ARP
   table; no external scanner program. argparse CLI (not Click)
-- **Database:** SQLite via sqlite3 (PostgreSQL code exists but is broken — ignore it)
+- **Database:** SQLite via sqlite3, the only supported database
 - **Containerization:** Docker + docker-compose
 - **Production server:** Gunicorn (in the Docker image); Nginx in front is still to come.
-  `cli.py --web` and `dev_run.py` use the Flask dev server
+  `cli.py --web` and `dev_run.py` use the Flask dev server, the exe werkzeug's (`launcher.py`)
 - **AI summary:** not built yet (Phase 2; planned with the Anthropic API)
 - **CVE lookup:** NVD API 2.0 (https://nvd.nist.gov/developers/vulnerabilities)
 - **Auth:** Flask-Session + bcrypt (to be added in Phase 2)
@@ -42,12 +42,16 @@ iot-security-scanner/
 │   ├── api/
 │   │   ├── app.py                     # Flask app, all routes
 │   │   ├── host_guard.py              # Host header allowlist
+│   │   ├── network_range.py           # Private ranges only
 │   │   ├── presentation.py            # Wording and order on the pages
 │   │   └── config.py                  # Saved settings
 │   ├── frontend/
 │   │   ├── templates/
 │   │   ├── static/                    # app.js, built app.css, fonts, htmx
 │   │   └── styles/app.css             # Stylesheet source (Tailwind)
+│   ├── launcher.py                    # No arguments: opens the dashboard
+│   ├── app_paths.py                   # Data folder; password-test lock
+│   ├── file_lock.py
 │   └── cli.py                         # argparse CLI entry point
 ├── tests/                             # pytest; no real network (see conftest.py)
 ├── scripts/                           # Release and smoke-test scripts
@@ -55,14 +59,14 @@ iot-security-scanner/
 ├── dev_run.py                         # Seeds demo data, starts dev server
 ├── iot-scanner.spec                   # PyInstaller: the standalone Windows exe
 ├── Dockerfile, docker-compose.yml
-├── pyproject.toml, requirements.txt, requirements-build.txt
+├── pyproject.toml, requirements*.txt     # runtime, -dev (tests), -build (exe)
 └── .github/workflows/                 # ci.yml (tests, Docker), build-exe.yml
 ```
 
 ## Build & Run Commands
 ```bash
 # Install dependencies, then the project itself (tests import it as a package)
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 pip install -e .
 
 # Run with demo data (dev)
@@ -79,11 +83,12 @@ docker compose -f docker-compose.prod.yml up -d
 ```
 
 ## Known Issues — Do Not Reintroduce
-- PostgreSQL path in db_manager.py is broken (cursor.description clobbered in loop). 
-  SQLite only until explicitly fixed.
 - The dashboard has no login (Phase 2), so it listens on 127.0.0.1 and refuses unknown Host headers.
 - A failed or skipped check must never read as a safe device: use "not assessed" (`models.py`).
 - Do not loosen the password check's limits: attempts, delay, lockout, failed logins per device.
+  Every scan that tests passwords holds `app_paths.password_lock()`, so that two never add up.
+- The dashboard only scans private ranges that the user has confirmed; the server checks both.
+- Settings that cannot be read are never replaced by defaults (`api/config.py`).
 - The `Tailwind` build is not automatic: after editing templates or `styles/app.css`, rebuild `app.css`
   (see README.md).
 
@@ -95,7 +100,6 @@ docker compose -f docker-compose.prod.yml up -d
 - One feature per session. Do not refactor unrelated code while implementing a feature.
 - After any change, run: `pytest tests/ && flake8 src/ tests/`
 - Do not add dependencies without updating requirements.txt.
-- Do not touch `src/frontend/static/js/dashboard.js` or `src/frontend/static/css/style.css` — dead code, will be deleted.
 
 ## Phase Roadmap
 - **Phase 0 (done):** Git cleanup, README accuracy, risk scoring fix, settings wiring

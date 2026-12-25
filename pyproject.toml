@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "iot-security-scanner"
-version = "0.1.1"
+version = "0.2.0"
 description = "Network-based IoT security scanner: discovery, fingerprinting, vulnerability checks, and risk reporting."
 requires-python = ">=3.11"
 dynamic = ["dependencies"]

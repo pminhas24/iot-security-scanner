@@ -4,9 +4,9 @@ Run this by hand before every release. It answers one question: **does
 `iot-scanner.exe` run a real scan on a Windows machine that has no Python?**
 
 The pass/fail signal is always the scan output — devices found, a results file
-written — never "the exe started".
+written — never "the exe started". Part 3 also tests what most people do: double-click it.
 
-- **Time needed:** about 45 minutes.
+- **Time needed:** about an hour.
 - **Internet access** on the clean machine, for the known-vulnerability (CVE) steps.
 - **You need:** the build machine, plus either Windows Sandbox on it or a second
   Windows PC without Python.
@@ -166,6 +166,33 @@ a home network.
 
   If antivirus removes or blocks the file, record the product name and the
   exact message — that is a finding, not something to work around.
+
+- [ ] **3.5** Double-click the exe in **File Explorer**, not from PowerShell. This
+  step is required: it is how most people will start it.
+
+  **Expected:** a small window that says `IoT Scanner is running` and how to stop
+  it, and then a page in the browser with the heading `No scan yet.` The page
+  names a network, or says that none was detected.
+
+- [ ] **3.6** Double-click it again. **Expected:** the same page opens again, and
+  the second small window closes by itself.
+
+- [ ] **3.7** On the page, open **Settings**. **Dry Run** is ticked. Enter
+  `8.8.8.0/24` as the subnet and save. **Expected:** it is refused, because it is
+  not a home or office network. Close Settings.
+
+- [ ] **3.8** On a second PC (2B): check that the network shown is yours, press
+  **Scan My Network**, tick that you own it, and start. In the Sandbox, first
+  enter your home range from step 4.1 in Settings.
+
+  **Expected:** you cannot start without the tick; the progress moves; and your
+  router is in the list at the end. The devices are "not assessed", because Dry
+  Run was on. Open one device: its page loads.
+
+- [ ] **3.9** Close the small window. **Expected:** the page can no longer be
+  reloaded. Double-click the exe once more: the results are still there. The
+  folder with the exe contains no new files; `%LOCALAPPDATA%\IoTScanner` does.
+  Close the window again before Part 4.
 
 ---
 
@@ -398,9 +425,9 @@ These **are failures**:
 
   They appear on the build machine in `dist\sandbox-out\`.
 
-- [ ] **4.8** (Optional) Confirm the dashboard is correctly absent:
-  `.\iot-scanner.exe --web` should print
-  `Error: the web dashboard could not start: ...` and return to the prompt.
+- [ ] **4.8** Start the scan of step 4.2 again and press Ctrl+C after the first
+  `Found device:` line. **Expected:** `INCOMPLETE` in the output, the devices
+  found so far, and `exit code: 130`.
 
 ---
 
@@ -412,7 +439,7 @@ These **are failures**:
   antivirus window helps.
 
   ```text
-  Smoke test for v0.1.1
+  Smoke test for v0.2.0
   Date:
   Build hash (SHA-256):
   Clean machine: Windows Sandbox / second PC (Windows version: )
@@ -423,6 +450,11 @@ These **are failures**:
   3.1 Hash matches on clean machine: yes / no
   3.4 SmartScreen appeared:         yes / no    Got past it: yes / no
       Antivirus reaction:           none / (product and message)
+  3.5 Double-click opens the page:  PASS / FAIL
+  3.6 Second double-click:          PASS / FAIL
+  3.7 Public range refused:         PASS / FAIL
+  3.8 Scan from the page:           PASS / FAIL
+  3.9 Results kept, folder clean:   PASS / FAIL
   4.2 Home network scan exit code:
       Range scanned:
       Devices found:                (router included: yes / no)
@@ -433,8 +465,9 @@ These **are failures**:
   4.5 CVE finding via helper:       PASS / FAIL / lookup unavailable (reason: )
       CVE check line seen:
   4.6 Real-network CVE lines seen (optional):
+  4.8 Ctrl+C keeps the results:     PASS / FAIL
 
-  Overall: PASS / FAIL / INCOMPLETE (4.4 or 4.5 not completed)
+  Overall: PASS / FAIL / INCOMPLETE (3.5, 3.8, 4.4 or 4.5 not completed)
 
   Failures and anything odd (exact messages):
   ```

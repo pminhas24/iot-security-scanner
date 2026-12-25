@@ -1,4 +1,6 @@
-# IoT Scanner — Setup Guide
+# IoT Scanner — Setup Guide (Docker)
+
+**On Windows you do not need this.** Download `iot-scanner.exe` and double-click it: see [Download and Run](README.md#download-and-run-windows). This guide is for Linux, Mac, or running the scanner in Docker.
 
 Scan your home or office network for IoT devices and security issues — no command-line knowledge needed after the one-time setup.
 
@@ -38,7 +40,7 @@ Visit [http://localhost:5000](http://localhost:5000) in your browser.
 
 **4. Scan your network**
 
-Click **Scan My Network** and keep the page open to follow the progress. The devices are listed when the scan has finished. Finding the devices takes less than a minute on a typical home network; checking them takes a few minutes more.
+Click **Scan My Network**. For a new network you are asked to confirm that you own it or have permission to scan it. Keep the page open to follow the progress. The devices are listed when the scan has finished. Finding the devices takes less than a minute on a typical home network; checking them takes a few minutes more.
 
 **5. Stop the scanner**
 
@@ -62,7 +64,7 @@ Click **Settings** in the top-right corner to adjust:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| Subnet | Auto-detected | The network range to scan (e.g. `192.168.1.0/24`) |
+| Subnet | Auto-detected | The network range to scan (e.g. `192.168.1.0/24`). Only private ranges up to /16 are accepted, not addresses on the internet |
 | Scan depth | Full | Full runs all checks; Quick checks ports and known CVEs but never tests passwords |
 | Custom ports | — | Override the default port list (comma-separated) |
 | Dry Run | On | Password tests and CVE lookups only run when this is off. While it is on, the password tests are listed but no login is attempted; discovery and port scanning still connect to devices |
