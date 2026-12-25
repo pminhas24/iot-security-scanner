@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Callable, Optional
 
 from scanner.network_discovery import (
     NetworkDiscovery,
+    SWEEP_WORKERS,
     NetworkScanError,
     setup_logging,
 )
@@ -429,9 +430,8 @@ class _SweepPrinter:
     """
     Prints progress while a network is swept.
 
-    A sweep checks every address in turn and a /24 can take about ten
-    minutes, during which the program would otherwise print nothing and
-    look hung. Each device is announced as soon as it is found, and a
+    A sweep of a large range can take minutes, during which the program would
+    otherwise print nothing and look hung. Each device is announced as soon as it is found, and a
     "done/total" line is printed every 16 addresses for ranges up to 800
     addresses. Larger ranges print about 50 evenly spaced lines instead,
     plus a line whenever QUIET_SECONDS pass without one, so the output
@@ -440,7 +440,7 @@ class _SweepPrinter:
 
     # Longest the sweep may run without printing a progress line.
     QUIET_SECONDS = 30.0
-    # Worst-case time to give up on one unused address (5 ports x 0.5 s).
+    # Worst-case time to give up on unused addresses (5 ports x 0.5 s).
     SECONDS_PER_EMPTY_ADDRESS = 2.5
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
@@ -452,11 +452,11 @@ class _SweepPrinter:
         now = self._clock()
         if self._last_line is None:
             self._last_line = now
-            worst = total * self.SECONDS_PER_EMPTY_ADDRESS
+            worst = -(-total // SWEEP_WORKERS) * self.SECONDS_PER_EMPTY_ADDRESS
             estimate = (f"{worst / 60:.0f} minutes" if worst >= 90
                         else f"{worst:.0f} seconds")
-            print(f"    Checking {total} address(es) one at a time; this "
-                  f"takes up to about {estimate} if most are unused.",
+            print(f"    Checking {total} address(es), up to {SWEEP_WORKERS} "
+                  f"at a time; this takes about {estimate} if most are unused.",
                   flush=True)
         if found > self.found:
             self.found = found

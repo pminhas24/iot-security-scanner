@@ -251,14 +251,14 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 ## Performance and Concurrency
 
 - **TCP connect scan** is the only port-scan technique — no SYN scan, no elevated privileges required. Per-connection timeout is configurable (default 0.5s).
-- **Everything is sequential.** Addresses, ports and devices are handled one at a time; no thread pool is used. Parallelism was traded for simplicity and to avoid overwhelming constrained IoT devices. Concurrent scanning is planned ([#24](https://github.com/pminhas24/iot-security-scanner/issues/24)).
+- **Devices are looked for concurrently, and checked one at a time.** The search for devices checks up to 32 addresses at once, but never opens more than one connection to the same address, so no single device gets more traffic. Port scans and password checks then handle one device after the other, so that small IoT devices are not overwhelmed. The devices and their order are the same as when every address is tried in turn.
 - **Expected scan time.** These figures are worked out from the timeouts, not benchmarked:
-  - *Finding devices:* an address with nothing on it takes about 2.5 seconds (5 probe ports × 0.5 s), so a full /24 (254 addresses) takes around 10 minutes. The CLI prints progress (`64/254 addresses checked, 3 device(s) found`) and each device as it is found.
+  - *Finding devices:* an address with nothing on it takes about 2.5 seconds (5 probe ports × 0.5 s). With 32 at a time, a full /24 (254 addresses) takes about 20 seconds, plus some time for looking up names. `python scripts/measure_sweep.py` measures this on a simulated network. The CLI prints progress (`64/254 addresses checked, 3 device(s) found`) and each device as it is found.
   - *Port scan:* up to about 4.5 seconds per device with the default 9 ports.
   - *Identifying services:* one extra connection per open port, up to about 1 second for a port that sends nothing.
   - *Default-password tests:* a few seconds per SSH, Telnet or HTTP Basic login service, by design.
   - *CVE lookup:* about 6 seconds per distinct service without an NVD API key, under 1 second with one. If NVD is unreachable, up to 30 seconds for each of the first 3 failed lookups, then no more.
-  - *Overall:* a full check of a typical home /24 takes roughly 10 to 20 minutes. Scanning one device with `-t` takes well under a minute.
+  - *Overall:* a full check of a typical home /24 takes a few minutes, mostly spent on the devices it finds. Scanning one device with `-t` takes well under a minute.
 - **Web dashboard scan triggers** dispatch scans as a **daemon background thread**, returning immediately with a "started" response. A running-scan record in the database prevents concurrent overlapping scans (a second start request gets HTTP 409).
 - **Credential testing** is deliberately rate-limited (2-second delay between attempts, 5-attempt cap and 3-failure lockout per service, and at most 3 failed logins per device across all its services) to protect target devices from accidental denial of service.
 
@@ -572,7 +572,7 @@ iot-security-scanner/
 - The default-password check is narrow: three pairs, and at most 3 failed logins per device, so a device with several services has only the first ones tested. Web login forms are not tested, only HTTP Basic Auth
 - Service versions are only identified for SSH, FTP and plain-HTTP servers that announce them; services behind TLS are not identified
 - CVE matching compares version numbers only: a match means "may be affected", and distribution-patched software is only recognised when its banner names the distribution (see [CVE Lookup](#cve-lookup))
-- Scans are sequential and slow: about 10 minutes to sweep a /24 before any results
+- Devices are checked one at a time, so a network with many devices takes several minutes
 - SQLite is the only supported database; the `--db-type postgresql` option is known to be broken
 - UPnP/SSDP probing only runs when port 49152, 1900 or 5000 is found open, and none of those are in the default port list — add them with `--ports` to use it
 - Web dashboard scan triggers use background threads with no persistent job queue

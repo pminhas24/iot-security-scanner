@@ -17,9 +17,10 @@ download-and-double-click app.
 import ipaddress
 import logging
 import socket
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, Iterable, Iterator, Optional, TypeVar
 
 from . import arp_table
 from .tcp_probe import ProbeResult, probe as _tcp_probe
@@ -30,6 +31,13 @@ logger = logging.getLogger(__name__)
 # Sweep progress callback: (addresses_checked, addresses_total,
 # devices_found_so_far, address_just_checked).
 SweepProgress = Callable[[int, int, int, str], None]
+
+# Hosts checked at the same time. Each host still gets one probe at a time, so
+# no single device sees more traffic than before.
+SWEEP_WORKERS = 32
+
+T = TypeVar("T")
+R = TypeVar("R")
 
 
 @dataclass
@@ -132,6 +140,7 @@ class NetworkDiscovery:
         connect_timeout: float = 0.5,
         probe: Callable[[str, int, float], ProbeResult] = _tcp_probe,
         read_neighbours: Optional[Callable[[], dict[str, str]]] = None,
+        workers: int = SWEEP_WORKERS,
     ):
         """
         Initialize the NetworkDiscovery scanner.
@@ -142,7 +151,9 @@ class NetworkDiscovery:
                 tests inject a fake to script OPEN/CLOSED/REFUSED results.
             read_neighbours: Returns the system's ARP table as {ip: mac}.
                 Defaults to arp_table.read_neighbours.
+            workers: How many hosts are checked at the same time.
         """
+        self.workers = workers
         self.connect_timeout = connect_timeout
         self._probe = probe
         self._read_neighbours = read_neighbours or arp_table.read_neighbours
@@ -209,10 +220,11 @@ class NetworkDiscovery:
             network_range: Network range to scan (e.g., "192.168.1.0/24").
                           If None, auto-detects local network.
             progress: Optional callback, called once per address after it
-                has been checked, as progress(done, total, found, ip). A sweep
-                is sequential and can take minutes; this lets a caller show
-                that it is still working. Errors raised by the callback are
-                logged and ignored - a display problem never stops a scan.
+                has been checked, as progress(done, total, found, ip), in
+                address order and from the calling thread. It lets a caller
+                show that a long sweep is still working. Errors raised by the
+                callback are logged and ignored - a display problem never
+                stops a scan.
 
         Returns:
             List of DiscoveredDevice objects for active hosts
@@ -290,10 +302,11 @@ class NetworkDiscovery:
         logger.info(f"Starting quick scan on {network_range}")
 
         devices = self.discover_hosts(network_range, progress)
-        for device in devices:
-            device.open_ports = self._scan_ports(
-                device.ip_address, self.IOT_PORTS
-            )
+        found = self._concurrently(
+            lambda device: self._scan_ports(device.ip_address, self.IOT_PORTS),
+            devices)
+        for device, open_ports in zip(devices, found):
+            device.open_ports = open_ports
 
         logger.info(f"Quick scan complete. Found {len(devices)} devices.")
         return devices
@@ -315,16 +328,50 @@ class NetworkDiscovery:
 
         hosts = list(network.hosts())
         devices: list[DiscoveredDevice] = []
-        for done, host in enumerate(hosts, 1):
+
+        def check(host: object) -> Optional[DiscoveredDevice]:
             ip = str(host)
-            if self._is_host_alive(ip):
-                devices.append(self._build_device(ip))
+            return self._build_device(ip) if self._is_host_alive(ip) else None
+
+        for done, device in enumerate(self._concurrently(check, hosts), 1):
+            ip = str(hosts[done - 1])
+            if device is not None:
+                devices.append(device)
             if progress is not None:
                 try:
                     progress(done, len(hosts), len(devices), ip)
                 except Exception as e:
                     logger.debug(f"Sweep progress callback failed: {e}")
         return self._add_neighbours(devices, hosts)
+
+    def _concurrently(
+        self, work: Callable[[T], R], items: Iterable[T]
+    ) -> Iterator[R]:
+        """
+        Yield work(item) for every item, in the order of the items.
+
+        At most self.workers run at once. Leaving early, also with Ctrl+C,
+        drops what has not started yet.
+        """
+        pool = ThreadPoolExecutor(self.workers, thread_name_prefix="sweep")
+        waiting: deque[Future[R]] = deque()
+        try:
+            for item in items:
+                waiting.append(pool.submit(work, item))
+                if len(waiting) >= 2 * self.workers:
+                    yield self._result(waiting.popleft())
+            while waiting:
+                yield self._result(waiting.popleft())
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    @staticmethod
+    def _result(future: "Future[R]") -> R:
+        # In short steps, because Windows does not deliver Ctrl+C to a program
+        # that waits without a time limit.
+        while not future.done():
+            wait([future], timeout=0.2)
+        return future.result()
 
     def _add_neighbours(
         self,
@@ -337,15 +384,15 @@ class NetworkDiscovery:
         """
         macs = self._neighbours()
         found = {device.ip_address: device for device in devices}
-        for ip in map(str, hosts):
-            mac = macs.get(ip)
-            if mac is None:
-                continue
+        known = [ip for ip in map(str, hosts) if ip in macs]
+        for ip in known:
             if ip in found:
-                self._set_mac(found[ip], mac)
-            else:
-                logger.debug(f"{ip} found in the ARP table only")
-                found[ip] = self._build_device(ip, mac_address=mac)
+                self._set_mac(found[ip], macs[ip])
+        silent = [ip for ip in known if ip not in found]
+        for device in self._concurrently(
+                lambda ip: self._build_device(ip, mac_address=macs[ip]), silent):
+            logger.debug(f"{device.ip_address} found in the ARP table only")
+            found[device.ip_address] = device
         return [found[ip] for ip in map(str, hosts) if ip in found]
 
     def _neighbours(self) -> dict[str, str]:

@@ -38,7 +38,7 @@ Visit [http://localhost:5000](http://localhost:5000) in your browser.
 
 **4. Scan your network**
 
-Click **Scan My Network** and keep the page open to follow the progress. The devices are listed when the scan has finished. A typical home network has 254 addresses, and checking them all can take 10 minutes or more.
+Click **Scan My Network** and keep the page open to follow the progress. The devices are listed when the scan has finished. Finding the devices takes less than a minute on a typical home network; checking them takes a few minutes more.
 
 **5. Stop the scanner**
 

@@ -313,10 +313,16 @@ def create_app(
                 nd = NetworkDiscovery()
                 db.update_scan_progress(scan_id, "Discovering hosts...")
 
+                def show_sweep(done: int, of: int, found: int, _ip: str) -> None:
+                    if done % 16 == 0 or done == of:
+                        db.update_scan_progress(
+                            scan_id, f"Looking for devices: {done} of {of} "
+                                     f"addresses checked, {found} found")
+
                 if scan_type == "quick":
-                    devices = nd.quick_scan(network_range)
+                    devices = nd.quick_scan(network_range, show_sweep)
                 else:
-                    devices = nd.discover_hosts(network_range)
+                    devices = nd.discover_hosts(network_range, show_sweep)
 
                 results = []
                 total = len(devices)

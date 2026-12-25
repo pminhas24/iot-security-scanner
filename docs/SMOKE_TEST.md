@@ -6,7 +6,7 @@ Run this by hand before every release. It answers one question: **does
 The pass/fail signal is always the scan output — devices found, a results file
 written — never "the exe started".
 
-- **Time needed:** about 45 to 60 minutes, most of it waiting for the network scan.
+- **Time needed:** about 45 minutes.
 - **Internet access** on the clean machine, for the known-vulnerability (CVE) steps.
 - **You need:** the build machine, plus either Windows Sandbox on it or a second
   Windows PC without Python.
@@ -190,10 +190,9 @@ Only scan a network you own.
   echo "exit code: $LASTEXITCODE"
   ```
 
-  Replace `192.168.1.0/24` with your range. **Leave it running.** Every address
-  in the range is tried in turn, so finding the devices on a /24 network takes
-  about 10 minutes, and the whole run 10 to 20. While it works it prints
-  progress lines such as `64/254 addresses checked, 3 device(s) found`.
+  Replace `192.168.1.0/24` with your range. **Leave it running.** Finding the
+  devices on a /24 network takes less than a minute, and checking them a few
+  minutes more. While it works it prints progress lines such as `64/254 addresses checked, 3 device(s) found`.
 
 - [ ] **4.3** Check the result against the list below.
 
