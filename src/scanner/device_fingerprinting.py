@@ -30,6 +30,13 @@ from .signatures import (
 
 logger = logging.getLogger(__name__)
 
+# Page titles that describe an error. Some devices send them with "200 OK".
+ERROR_TITLE = re.compile(
+    r"\b(error|not found|forbidden|unauthori[sz]ed|denied|bad request|"
+    r"bad gateway|unavailable|not a(llowed|vailable)|timed? ?out|required|invalid|"
+    r"rejected|expired|restricted|moved|redirect(ing|ed)?)\b"
+    r"|^\W*[45]\d\d\b", re.IGNORECASE)
+
 
 class DeviceFingerprinter:
     """
@@ -263,7 +270,8 @@ class DeviceFingerprinter:
         """
         Match hostname against regex patterns in the signature DB.
 
-        Returns the highest-confidence match.
+        Returns the highest-confidence match, and of two such the longer:
+        "Nest Hub Max" is not a "Nest Hub".
 
         Args:
             hostname: Device hostname.
@@ -272,13 +280,16 @@ class DeviceFingerprinter:
             (DeviceType, confidence) or None.
         """
         best_match = None
-        best_confidence = 0.0
+        best = (0.0, 0)
 
+        # "FrontDoorCam" is three words, but "iPhone" is one: look in both.
+        words = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", hostname)
         for pattern, (device_type, confidence) in HOSTNAME_PATTERNS.items():
-            if re.search(pattern, hostname):
-                if confidence > best_confidence:
+            for name in {hostname, words}:
+                found = re.search(rf"(?<![a-z])({pattern})(?![a-z])", name, re.I)
+                if found and (confidence, len(found[0])) > best:
                     best_match = (device_type, confidence)
-                    best_confidence = confidence
+                    best = (confidence, len(found[0]))
 
         return best_match
 
@@ -337,9 +348,11 @@ class DeviceFingerprinter:
             if title_match:
                 title = title_match.group(1).strip()
                 info["title"] = title
-                # Try to extract model from title
-                model_info = self._extract_model_from_title(title)
-                info.update(model_info)
+                # The title of an error page describes the error.
+                # A login page (401) can still name the device.
+                if ((response.status_code < 400 or response.status_code == 401)
+                        and not ERROR_TITLE.search(title)):
+                    info.update(self._extract_model_from_title(title))
 
             # Check for WWW-Authenticate header (often reveals device type)
             www_auth = response.headers.get("WWW-Authenticate", "")

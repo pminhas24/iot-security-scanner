@@ -46,10 +46,11 @@
         </div>
         <div class="field">
           <label for="setting-depth">Scan depth</label>
-          <select id="setting-depth" class="input">
-            <option value="full">Full (ports, known CVEs and password tests)</option>
-            <option value="quick">Quick (ports + known CVEs, no password tests)</option>
+          <select id="setting-depth" class="input" aria-describedby="depth-help">
+            <option value="full">Full</option>
+            <option value="quick">Quick (no password tests)</option>
           </select>
+          <p id="depth-help" class="help">Both check the same ports. Only Full can try default passwords, if that is turned on below.</p>
         </div>
         <div class="field">
           <label for="setting-ports">Custom ports</label>
@@ -60,12 +61,14 @@
         </div>
         <div class="field field-wide">
           <label class="check">
-            <input id="setting-dryrun" type="checkbox" checked aria-describedby="dryrun-help">
-            <span>Dry Run</span>
+            <input id="setting-passwords" type="checkbox" aria-describedby="passwords-help">
+            <span>Try default passwords</span>
           </label>
-          <p id="dryrun-help" class="help">
-            Recommended. While this is on, no passwords are tried and no CVEs
-            are looked up.
+          <p id="passwords-help" class="help">
+            Off by default. If you turn this on, a Full scan tries well-known
+            factory passwords on each device, with at most 3 wrong tries per
+            device. A device may record these tries, or refuse logins for a few
+            minutes. You are asked before every scan that does this.
           </p>
         </div>
         <div class="field field-wide">
@@ -89,7 +92,7 @@
         <p id="password-warning" class="hidden warning">
           <strong>With these settings, a scan will try default passwords on every device it finds.</strong>
           Only do this on a network you own or have permission to test. To
-          avoid it, turn on Dry Run or choose Quick.
+          avoid it, untick Try default passwords or choose Quick.
         </p>
       </div>
       <p id="settings-error" role="alert" class="hidden warning"></p>
@@ -105,7 +108,42 @@
     </div>
   </div>
 
-  <main id="content" class="page" tabindex="-1">
+  <div class="page" aria-live="assertive">
+    <p id="scan-error" class="hidden warning"></p>
+  </div>
+
+  <!-- Asked before the first scan of a network, and before trying passwords -->
+  <section id="scan-confirm" class="hidden settings" aria-labelledby="scan-confirm-title" tabindex="-1">
+    <form onsubmit="confirmScan(event)" class="page confirm-parts">
+      <h2 id="scan-confirm-title">Scan this network?</h2>
+      <p class="lead">The scan checks every address in <strong id="confirm-range" class="mono"></strong>.</p>
+      <p class="help">Is this not your network? Cancel, and change it in Settings.</p>
+      <p id="confirm-passwords" class="hidden warning">
+        <strong>This scan will try default passwords on every device it finds,</strong>
+        with at most 3 wrong tries per device. To scan without trying passwords,
+        cancel and untick Try default passwords in Settings.
+      </p>
+      <p id="confirm-no-passwords" class="hidden">This scan will not try any passwords.</p>
+      <p id="confirm-cve" class="hidden">
+        The names and versions of the software it finds are sent to
+        <strong>nvd.nist.gov</strong>, a public database of known flaws (CVEs).
+        To avoid that, cancel and untick Check known CVEs in Settings.
+      </p>
+      <p id="confirm-no-cve" class="hidden">Known flaws (CVEs) are not looked up, so nothing is sent to nvd.nist.gov.</p>
+      <div id="confirm-owner" class="field">
+        <label class="check">
+          <input id="confirm-box" type="checkbox" required autocomplete="off">
+          <span>I own this network, or I have permission to scan it.</span>
+        </label>
+      </div>
+      <p class="confirm-buttons">
+        <button type="submit" class="button button-primary">Start Scan</button>
+        <button type="button" class="button" onclick="cancelScan()">Cancel</button>
+      </p>
+    </form>
+  </section>
+
+  <main id="content" class="page" tabindex="-1"{% if newer_scan and newer_scan.status == 'running' %} data-scan-running{% endif %}>
     {% block content %}{% endblock %}
   </main>
 

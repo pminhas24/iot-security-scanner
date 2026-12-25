@@ -110,7 +110,7 @@ def test_fingerprinted_port_produces_real_cve_match(monkeypatch, tmp_path):
 
     monkeypatch.setattr(requests, "get", _fake_get)
 
-    db = DatabaseManager(db_type="sqlite", db_path=str(tmp_path / "cve.db"))
+    db = DatabaseManager(db_path=str(tmp_path / "cve.db"))
     db.connect()
     db.initialize_schema()
     cache = CveCache(db)
@@ -150,7 +150,7 @@ def test_nvd_timeout_shows_unavailable_then_real_match_on_retry(
     scanner = PortScanner(probe=_probe, fingerprint=True, read_banner=_read_banner)
     device = DiscoveredDevice(ip_address="192.168.1.50")
 
-    db = DatabaseManager(db_type="sqlite", db_path=str(tmp_path / "cve.db"))
+    db = DatabaseManager(db_path=str(tmp_path / "cve.db"))
     db.connect()
     db.initialize_schema()
 

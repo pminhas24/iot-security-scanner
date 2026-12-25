@@ -7,6 +7,7 @@ uses each of them. It opens no connection and attempts no login.
 """
 
 import os
+import tempfile
 from typing import Callable
 
 
@@ -48,6 +49,26 @@ def _vendor_names() -> None:
         raise RuntimeError("a known MAC prefix has no name")
 
 
+def _dashboard() -> None:
+    from api.app import create_app
+    from database.db_manager import DatabaseManager
+    from scanner.models import DeviceScanResult
+    from scanner.network_discovery import DiscoveredDevice
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        path = os.path.join(folder, "test.db")
+        with DatabaseManager(db_path=path) as db:
+            db.initialize_schema()
+            db.save_scan("test", "discovery",
+                         [DeviceScanResult(DiscoveredDevice("192.0.2.1"))])
+        # Asks the program itself; nothing listens on a port.
+        client = create_app({"db_path": path}).test_client()
+        for page in ("/", "/device/192.0.2.1", "/static/app.css", "/static/app.js"):
+            with client.get(page) as reply:
+                if reply.status_code != 200 or not reply.get_data():
+                    raise RuntimeError(f"{page} answered {reply.status_code}")
+
+
 CHECKS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("paramiko", _paramiko),
     ("cryptography", _cryptography),
@@ -55,6 +76,7 @@ CHECKS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("nacl", _nacl),
     ("web certificates", _certificates),
     ("vendor names", _vendor_names),
+    ("dashboard", _dashboard),
 )
 
 

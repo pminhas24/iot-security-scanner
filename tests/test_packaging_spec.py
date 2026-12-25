@@ -6,10 +6,7 @@ imported as a module), so it can't be asserted against via `import`.
 These tests read it as text and check the properties the acceptance
 criteria actually care about: one-file mode, the right entry point,
 the heavy scan-only deps present as explicit hidden imports, and the
-web/Postgres path explicitly excluded (belt-and-braces, since
-PyInstaller's static analysis follows function-level imports too, per
-cli.py's `from api.app import ...` / `import psycopg2` inside branches
-that are only reachable with flags this build doesn't support).
+dashboard with its templates and static files.
 
 These are static checks on the spec text, not a build execution --
 actually invoking PyInstaller takes minutes and produces a
@@ -57,16 +54,12 @@ def test_spec_includes_scan_only_and_vuln_check_hidden_imports() -> None:
         )
 
 
-def test_spec_excludes_web_and_postgres() -> None:
+def test_spec_bundles_the_dashboard() -> None:
     text = _spec_text()
-    excluded = ['flask', 'api', 'psycopg2']
-    for mod in excluded:
-        assert mod in text, (
-            f'expected {mod!r} to be explicitly excluded (PyInstaller '
-            f'follows function-level imports, e.g. cli.py\'s `--web` and '
-            f'`--db-type postgresql` branches, so this must be explicit '
-            f'rather than relying on it never being found)'
-        )
+    assert 'excludes=[]' in text
+    for needed in ('frontend/templates', 'frontend/static',
+                   "copy_metadata('werkzeug')"):
+        assert needed in text
 
 
 def test_spec_bundles_the_vendor_names() -> None:

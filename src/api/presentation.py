@@ -9,7 +9,7 @@ call things and what they show first.
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Sequence
 
 from flask import Flask
 
@@ -293,14 +293,14 @@ def not_checked(device: dict) -> list[dict]:
     password = device.get("password_check") or ""
     listed = {v.get("port") for v in vulns if _kind(v) in PASSWORD_GAPS}
     # A finding already explains its port, so skip a line with nothing else.
-    ports = {int(p) for p in re.findall(r" port (\d+): (?:NOT|\d+ of)", password)}
+    ports = {int(p) for p in re.findall(r" port (\d+): (?:NOT|\d+ of|a default)", password)}
     if "skipped" in password or "not run" in password:
         if not listed:
             gaps.append(_status_line(password))
     elif ports - listed:
         gaps.append(_status_line(password))
     cve = device.get("cve_check") or ""
-    if any(sign in cve for sign in ("skipped", "not run", "NOT checked")):
+    if any(sign in cve for sign in ("skipped", "not run", "NOT checked", "not finished")):
         gaps.append(_status_line(cve))
     return gaps
 
@@ -330,24 +330,45 @@ def port_risk(device: dict, port: dict) -> tuple[str, str]:
 # The report at the top of the dashboard
 # ---------------------------------------------------------------------------
 
-def report(devices: list[dict], scan_history: list[dict]) -> dict:
+def report(
+    devices: list[dict],
+    scan_history: list[dict],
+    shown_scan: Optional[dict] = None,
+    newer_scan: Optional[dict] = None,
+    also_urgent: Sequence[dict] = (),
+) -> dict:
     """
     The opening summary.
+
+    Args:
+        devices: The devices of shown_scan.
+        scan_history: The latest scans.
+        shown_scan: The latest scan that finished. It can be older than
+            everything in scan_history.
+        newer_scan: A running scan, or a later one that failed or was stopped.
+        also_urgent: Devices at critical or high risk according to another
+            scan, which was stopped early.
 
     Returns a dict with:
         state: "results", or why there are none: "none" (never scanned),
             "running", "failed" or "empty" (finished, nothing found).
-        scan: the latest scan row, or None.
+        scan: the scan the state is about, or None.
+        newer: a later scan that is running, failed or stopped, or None.
         headline: the opening sentences, for the "results" state.
         notes: further sentences for that state.
     """
-    scan = max(scan_history, key=lambda s: s["scan_id"], default=None)
+    latest = max(scan_history, key=lambda s: s["scan_id"], default=None)
+    scan = shown_scan or newer_scan or latest
+    newer = (newer_scan if shown_scan and newer_scan
+             and newer_scan["scan_id"] != shown_scan["scan_id"] else None)
+    stopped = bool(scan) and scan.get("status") == "incomplete"
     if not devices:
         state = "none"
         if scan:
             state = {"running": "running", "failed": "failed"}.get(
                 scan.get("status") or "", "empty")
-        return {"state": state, "scan": scan, "headline": [], "notes": []}
+        return {"state": state, "scan": scan, "newer": newer,
+                "headline": [], "notes": []}
 
     levels = [str(d.get("risk_level") or "not_assessed").lower() for d in devices]
     unknown = levels.count("not_assessed")
@@ -363,12 +384,22 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
                      "scan to check them.")
     elif urgent:
         verdict = f"{urgent} {'needs' if urgent == 1 else 'need'} attention now."
+    elif also_urgent:
+        verdict = (f"Another scan, stopped early, found "
+                   f"{_plural(len(also_urgent), 'device')} that "
+                   f"{'needs' if len(also_urgent) == 1 else 'need'} attention now.")
     elif unknown == len(devices):
         verdict = "None could be assessed."
     elif unknown:
         verdict = "Nothing urgent was found on the devices that were assessed."
+    elif stopped:
+        verdict = "Nothing urgent was found before the scan was stopped."
     else:
         verdict = "Nothing needs urgent attention."
+
+    if stopped:
+        notes.append("This scan was stopped before it finished, so there may be "
+                     "more devices and problems than listed here.")
 
     if unknown and scan_type != "discovery":
         notes.append(f"{_plural(unknown, 'device')} "
@@ -389,15 +420,19 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
     if says("password_check", "dry run") or says("cve_check", "dry run") or any(
             _kind(v) == "default_credentials_check"
             for d in devices for v in d.get("vulnerabilities") or []):
-        notes.append("Dry Run was on, so passwords were not tested and known "
+        notes.append("This was a dry run, so passwords were not tested and known "
                      "CVEs were not looked up.")
     else:
         # A quick scan from the command line does test passwords.
         if says("password_check", "not part of this scan") or (
                 scan_type == "quick" and not says("password_check", ": ")):
             notes.append("This was a quick scan, so passwords were not tested.")
+        elif says("password_check", "turned off in Settings"):
+            notes.append("Trying default passwords was turned off in Settings, "
+                         "so passwords were not tested.")
         if says("cve_check", "turned off in Settings"):
-            notes.append("The known-CVE check is turned off in Settings.")
+            notes.append("The known-CVE check was turned off in Settings, so "
+                         "known CVEs were not looked up.")
         if says("cve_check", "--no-cve-lookup"):
             notes.append("This scan was run with --no-cve-lookup, so known CVEs "
                          "were not looked up.")
@@ -412,6 +447,7 @@ def report(devices: list[dict], scan_history: list[dict]) -> dict:
     return {
         "state": "results",
         "scan": scan,
+        "newer": newer,
         "headline": [f"{_plural(len(devices), 'device')} found.", verdict],
         "notes": notes,
     }

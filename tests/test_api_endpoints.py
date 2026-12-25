@@ -19,7 +19,7 @@ if 'scanner' not in sys.modules:
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
     from api.app import create_app
-    app = create_app({"db_type": "sqlite", "db_path": ":memory:"})
+    app = create_app({"db_path": str(tmp_path / "d.db")})
     app.config["TESTING"] = True
     with app.test_client() as c:
         yield c
@@ -71,10 +71,10 @@ def test_scan_stream_yields_complete_event(tmp_path):
     # A real file DB (not :memory:) so the stream's connection and the
     # "scan worker" connection share state, mirroring multi-worker deploys.
     db_path = str(tmp_path / "stream.db")
-    app = create_app({"db_type": "sqlite", "db_path": db_path})
+    app = create_app({"db_path": db_path})
     app.config["TESTING"] = True
 
-    seed = DatabaseManager(db_type="sqlite", db_path=db_path)
+    seed = DatabaseManager(db_path=db_path)
     seed.connect()
     seed.initialize_schema()
     scan_id = seed.create_scan("192.168.1.0/24", "full")
@@ -83,7 +83,7 @@ def test_scan_stream_yields_complete_event(tmp_path):
 
     def finish():
         time.sleep(0.2)
-        d = DatabaseManager(db_type="sqlite", db_path=db_path)
+        d = DatabaseManager(db_path=db_path)
         d.connect()
         d.complete_scan(scan_id, [], duration_sec=0.1)
         d.disconnect()
@@ -183,7 +183,9 @@ def _start_scan_and_wait(client, captured, key):
     """
     import time
 
-    r = client.post("/api/scan/start", json={"scan_type": "full"})
+    r = client.post("/api/scan/start", json={
+        "scan_type": "full", "network_range": "192.168.1.0/24",
+        "confirmed_range": "192.168.1.0/24"})
     assert r.status_code == 200
 
     deadline = time.time() + 5
@@ -206,17 +208,23 @@ def test_scan_uses_custom_ports_from_saved_settings(client):
     assert captured.get("ports") == [22, 80]
 
 
-def test_scan_passes_dry_run_to_vulnerability_checker(client):
+@pytest.mark.parametrize("cve", [True, False])
+@pytest.mark.parametrize("passwords", [True, False])
+def test_the_password_and_cve_settings_are_independent(client, passwords, cve):
     from unittest.mock import patch
     import sys
 
-    client.post("/api/settings", json={"dry_run": True})
+    client.post("/api/settings", json={
+        "try_passwords": passwords, "enable_cve_lookup": cve})
 
     captured = {}
     with patch.dict(sys.modules, _mock_scan_modules(captured)):
         _start_scan_and_wait(client, captured, "vc_kwargs")
 
-    assert captured.get("vc_kwargs") == {"dry_run": True}
+    kwargs = captured["vc_kwargs"]
+    assert kwargs.get("test_credentials", True) is passwords
+    assert ("cve_cache" in kwargs) is cve
+    assert not kwargs.get("dry_run")
 
 
 def test_scan_with_cve_lookup_switched_off_passes_no_cache(client):
@@ -236,8 +244,7 @@ def test_scan_passes_cve_cache_by_default(client):
     from unittest.mock import patch
     import sys
 
-    # CVE lookup is on by default (#13), but a dry run makes no lookups.
-    client.post("/api/settings", json={"dry_run": False})
+    # On by default (#13), without any setting saved.
     captured = {}
     with patch.dict(sys.modules, _mock_scan_modules(captured)):
         _start_scan_and_wait(client, captured, "vc_kwargs")
@@ -293,7 +300,7 @@ def test_dashboard_flags_device_whose_cve_lookup_failed(tmp_path, monkeypatch):
         port=8000,
     )
     db_path = str(tmp_path / "dash.db")
-    with DatabaseManager(db_type="sqlite", db_path=db_path) as db:
+    with DatabaseManager(db_path=db_path) as db:
         db.initialize_schema()
         db.save_scan(
             network_range="10.0.0.0/24", scan_type="full",
@@ -304,7 +311,7 @@ def test_dashboard_flags_device_whose_cve_lookup_failed(tmp_path, monkeypatch):
         )
 
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
-    app = create_app({"db_type": "sqlite", "db_path": db_path})
+    app = create_app({"db_path": db_path})
     app.config["TESTING"] = True
     with app.test_client() as c:
         index = c.get("/").get_data(as_text=True)

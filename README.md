@@ -6,6 +6,19 @@ A modular, automated security assessment platform for discovering and auditing I
 
 ---
 
+## Download and Run (Windows)
+
+No Python, no installation, no commands.
+
+1. Download `iot-scanner.exe` from the [Releases page](https://github.com/pminhas24/iot-security-scanner/releases) and double-click it. (The dashboard is in the exe from v0.2.0 on.)
+2. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**. It does this because the program is not signed. [Check the download](#more-about-the-exe) first if you want to be sure.
+3. The dashboard opens in your browser. Check that the network it shows is yours and press **Scan My Network**. Tick that you own it or have permission, and press **Start Scan**.
+4. To stop, close the small window that opened with it.
+
+The first scan finds your devices and looks up known flaws (CVEs) in their software, for which it sends the names and versions of that software to nvd.nist.gov. It tries **no passwords**, so a low rating is not the full picture: turn on **Try default passwords** in **Settings** for the full check. Only scan a network you own or have permission to test.
+
+---
+
 ## Description
 
 IoT Security Scanner performs end-to-end security assessment of network-connected devices through a six-phase pipeline: host discovery, port scanning, device fingerprinting, vulnerability detection, database persistence, and a live web dashboard. It identifies exposed services, classifies device types, tests for default credentials, and produces a prioritized risk report — all from a unified CLI or browser interface.
@@ -94,7 +107,7 @@ Scores are capped at 100. The final score maps to a risk level:
 | 0 – 29 | Low |
 | (none) | **Not assessed** |
 
-**Not assessed** (`not_assessed` in JSON and the API) means the scan cannot say whether the device is safe, and it is never shown as Low. It is used when the device did not answer on any port, when only discovery or a port scan was run, when a check broke off with an error, and when the device has a login service but no password test gave an answer. The reason is shown next to it. A problem that *was* found keeps its rating. A web page without an HTTP Basic login, and an SSH server that only takes keys, do not count as failed tests; nor do the checks that Dry Run or a Quick scan leaves out on purpose, or a CVE lookup that NVD did not answer: the rating then covers the checks that did run, and the missing ones are listed next to it. Devices rated Low by v0.1.0 are shown as not assessed too, because v0.1.0 did not record whether they had been checked.
+**Not assessed** (`not_assessed` in JSON and the API) means the scan cannot say whether the device is safe, and it is never shown as Low. It is used when the device did not answer on any port, when only discovery or a port scan was run, when a check broke off with an error, and when the device has a login service but no password test gave an answer. The reason is shown next to it. A problem that *was* found keeps its rating. A web page without an HTTP Basic login, and an SSH server that only takes keys, do not count as failed tests; nor do the checks that your settings, a Quick scan or `--dry-run` leave out on purpose, or a CVE lookup that NVD did not answer: the rating then covers the checks that did run, and the missing ones are listed next to it. Devices rated Low by v0.1.0 are shown as not assessed too, because v0.1.0 did not record whether they had been checked.
 
 **Context-aware severity:** Severity is not applied uniformly. If a port is expected for the identified device type (e.g., port 554/RTSP on a camera, port 80/HTTP on a router), the severity is downgraded — preventing false inflation of risk scores for properly configured devices. Unexpected dangerous ports on the same device type receive full severity weight.
 
@@ -126,9 +139,9 @@ During a vulnerability check, the scanner identifies the software and version be
 | Where | On by default? | How to switch it off |
 |---|---|---|
 | CLI and standalone exe | Yes, whenever you pass `--vuln-check` together with `-p` | Add `--no-cve-lookup` |
-| Web dashboard | Yes, for Quick and Full scans, but only once Dry Run is off | Untick **Settings → "Check known CVEs (NVD)"** |
+| Web dashboard | Yes, for Quick and Full scans, whether or not passwords are tried | Untick **Settings → "Check known CVEs (NVD)"** |
 
-It is always skipped in a dry run, and the dashboard starts with **Dry Run on**. A dashboard settings file that was saved earlier with the box unticked stays off.
+It is always skipped with `--dry-run`. A dashboard settings file that was saved earlier with the box unticked stays off.
 
 **What it sends.** For each identified service, only its product name and version (for example `OpenSSH 8.9p1`) are sent to `services.nvd.nist.gov`. No addresses, hostnames or anything else about your network leave your machine. It needs internet access.
 
@@ -154,7 +167,7 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 | `N service(s) checked, no known CVEs found` | The lookup ran and NVD listed nothing for those versions. It does **not** prove the device is safe (see [Limits](#limits)). |
 | `INCOMPLETE - lookup unavailable for K of N service(s) ...` | NVD could not be reached, timed out, or rate-limited the request, or NVD has no record of that exact version (`NVD does not list ...`), or the software did not say which version it is. Those services were **not** checked. Scan again later if NVD was the problem; the other two will stay unchecked. |
 | `N open port(s) not identified, so NOT checked` | Those ports did not say what software runs on them, so there was nothing to look up. This can stand alone or follow one of the lines above. |
-| `skipped (dry run)` / `skipped (--no-cve-lookup)` | You turned it off for this run. |
+| `skipped (dry run)` / `skipped (--no-cve-lookup)` / `skipped (turned off in Settings)` | You turned it off. |
 | `not run - no port scan (add -p)` | `--vuln-check` was used without `-p`. |
 
 **Confidence.** A CVE finding is based on the version number the device announced, nothing more, so it is always worded "may be affected" and never as proof.
@@ -166,7 +179,7 @@ Every device that had a vulnerability check gets a `CVE check:` line on the cons
 | `cve_possible` | `may be affected - Microsoft's version numbers differ from upstream OpenSSH's (based on version)` | The device runs OpenSSH for Windows. |
 | `cve_possible` | `may be affected (lower confidence: ...)` | NVD lists the CVE against every version of the product with no bounds, or only for another platform (a Linux-only CVE on a Windows build), or the match came from the keyword fallback. |
 
-`cve_possible` findings add at most 15 points and never trigger the "at least High" rule, so a patched Ubuntu machine is not rated High on its version number alone. A CRITICAL match on a distribution build or on OpenSSH for Windows does rate the device at least Medium (unless the CVE is for another platform), because an old, unmaintained Debian or Raspbian device shows the same kind of banner. Check such a device's update status by hand.
+`cve_possible` findings add at most 15 points and never trigger the "at least High" rule, so a patched Ubuntu machine is not rated High on its version number alone. A CRITICAL match on a distribution build or on OpenSSH for Windows does rate the device at least Medium (unless the CVE is for another platform), because an old, unmaintained Debian or Raspbian device shows the same kind of banner. Check such a device's update status by hand. Medium is a deliberate choice (#33): High would flag most up-to-date Ubuntu and Debian machines, and warnings that are usually wrong get ignored.
 
 A failed lookup also appears as a `cve_lookup_unavailable` finding naming the service, the port and the reason, and the summary at the end of the scan counts the affected devices. It adds nothing to the risk score, so do not read a low score on such a device as a pass. In the dashboard, the device list shows **CVE check incomplete** for the device and the device page lists the finding under **Not checked**.
 
@@ -251,15 +264,15 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 ## Performance and Concurrency
 
 - **TCP connect scan** is the only port-scan technique — no SYN scan, no elevated privileges required. Per-connection timeout is configurable (default 0.5s).
-- **Everything is sequential.** Addresses, ports and devices are handled one at a time; no thread pool is used. Parallelism was traded for simplicity and to avoid overwhelming constrained IoT devices. Concurrent scanning is planned ([#24](https://github.com/pminhas24/iot-security-scanner/issues/24)).
+- **Devices are looked for concurrently, and checked one at a time.** The search for devices checks up to 32 addresses at once, but never opens more than one connection to the same address, so no single device gets more traffic. Port scans and password checks then handle one device after the other, so that small IoT devices are not overwhelmed. The devices and their order are the same as when every address is tried in turn.
 - **Expected scan time.** These figures are worked out from the timeouts, not benchmarked:
-  - *Finding devices:* an address with nothing on it takes about 2.5 seconds (5 probe ports × 0.5 s), so a full /24 (254 addresses) takes around 10 minutes. The CLI prints progress (`64/254 addresses checked, 3 device(s) found`) and each device as it is found.
+  - *Finding devices:* an address with nothing on it takes about 2.5 seconds (5 probe ports × 0.5 s). With 32 at a time, a full /24 (254 addresses) takes about 20 seconds, plus some time for looking up names. `python scripts/measure_sweep.py` measures this on a simulated network. The CLI prints progress (`64/254 addresses checked, 3 device(s) found`) and each device as it is found.
   - *Port scan:* up to about 4.5 seconds per device with the default 9 ports.
   - *Identifying services:* one extra connection per open port, up to about 1 second for a port that sends nothing.
   - *Default-password tests:* a few seconds per SSH, Telnet or HTTP Basic login service, by design.
   - *CVE lookup:* about 6 seconds per distinct service without an NVD API key, under 1 second with one. If NVD is unreachable, up to 30 seconds for each of the first 3 failed lookups, then no more.
-  - *Overall:* a full check of a typical home /24 takes roughly 10 to 20 minutes. Scanning one device with `-t` takes well under a minute.
-- **Web dashboard scan triggers** dispatch scans as a **daemon background thread**, returning immediately with a "started" response. A running-scan record in the database prevents concurrent overlapping scans (a second start request gets HTTP 409).
+  - *Overall:* a full check of a typical home /24 takes a few minutes, mostly spent on the devices it finds. Scanning one device with `-t` takes well under a minute.
+- **Web dashboard scan triggers** dispatch scans as a **daemon background thread**, returning immediately with a "started" response. A lock file next to the database prevents overlapping scans (a second start request gets HTTP 409), and a second lock makes sure that only one scan at a time, from the dashboard or the command line, tests passwords.
 - **Credential testing** is deliberately rate-limited (2-second delay between attempts, 5-attempt cap and 3-failure lockout per service, and at most 3 failed logins per device across all its services) to protect target devices from accidental denial of service.
 
 ---
@@ -279,22 +292,24 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 
 ---
 
-## Download and Run (Windows, no Python needed)
+## More About the Exe
 
-A standalone `iot-scanner.exe` is published on the [Releases page](https://github.com/pminhas24/iot-security-scanner/releases). It is the scan-only command-line tool: everything in [Usage](#usage) except the web dashboard (`--web`) and the PostgreSQL option.
+The [Releases page](https://github.com/pminhas24/iot-security-scanner/releases) also has `iot-scanner.exe.sha256`. To check that the download is the published file, compare the two hashes in PowerShell:
 
-1. Download `iot-scanner.exe` and `iot-scanner.exe.sha256` from the latest release.
-2. Verify the download in PowerShell — the two hashes must match:
-   ```powershell
-   Get-FileHash .\iot-scanner.exe -Algorithm SHA256
-   Get-Content .\iot-scanner.exe.sha256
-   ```
-3. Run it from PowerShell or Command Prompt, using the same flags as `python src/cli.py`:
-   ```powershell
-   .\iot-scanner.exe -r 192.168.1.0/24 -p --fingerprint --vuln-check --dry-run -o results.json
-   ```
+```powershell
+Get-FileHash .\iot-scanner.exe -Algorithm SHA256
+Get-Content .\iot-scanner.exe.sha256
+```
 
-The exe is unsigned, so Windows SmartScreen may show "Windows protected your PC" on first run: click **More info**, then **Run anyway**. The release notes list the known limitations.
+**Without options it opens the dashboard** (from v0.2.0 on; before, it searched your network from the command line). The dashboard can only be opened on this computer. It uses port 5000, or another one if that is taken, and starting the exe again opens the page that is already running.
+
+**With any option it is the command-line tool** described under [Usage](#usage). Use `.\iot-scanner.exe` instead of `python src/cli.py`:
+
+```powershell
+.\iot-scanner.exe -r 192.168.1.0/24 -p --fingerprint --vuln-check --dry-run -o results.json
+```
+
+**Results and settings** are in `%LOCALAPPDATA%\IoTScanner`, also for `--save-db` without `--db-path`. Delete that folder to remove them.
 
 ---
 
@@ -312,8 +327,10 @@ cd iot-security-scanner
 # Install dependencies
 pip install -r requirements.txt
 
-# Optional: install the project itself (needed to run the test suite)
+# Optional: run the test suite
+pip install -r requirements-dev.txt
 pip install -e .
+pytest tests/
 ```
 
 ---
@@ -334,6 +351,8 @@ python src/cli.py -t 192.168.1.100
 # Quick scan (discovery + ports in one pass)
 python src/cli.py -q -r 192.168.1.0/24
 ```
+
+**Stopping a scan with Ctrl+C** keeps what was found so far: it is printed, and saved if you used `-o` or `--save-db`, marked as incomplete (`"scan_incomplete": true` on every device in the JSON file). Devices that were not fully checked are listed as not assessed, unless a problem was already found. The exit code is 130. The dashboard goes on showing the last completed scan and says that a later one was stopped.
 
 ### Full Assessment Pipeline
 
@@ -379,9 +398,13 @@ python src/cli.py --web --web-host 0.0.0.0
 
 **Which address to use.** To stop other websites from reaching the dashboard through your browser (DNS rebinding), it only answers to `localhost`, `127.0.0.1` and `[::1]` on its own port, plus the `--web-host` address. With `--web-host 0.0.0.0` it also answers to IP addresses, but not to names. If you open it through a proxy, a hostname or a forwarded port, list that address in the environment variable `SCANNER_ALLOWED_HOSTS`, for example `SCANNER_ALLOWED_HOSTS=scanner.example,localhost:8080`.
 
-**Dry Run is on by default** in Settings, and stays on if the settings file is missing or unreadable. Password tests and CVE lookups only run when it is off. Settings saved earlier with Dry Run off are kept.
+**Try default passwords is off by default** in Settings, and stays off if the settings file is missing or unreadable. It replaces Dry Run. A settings file from an older version never turns it on, not even one saved with Dry Run off: v0.1.0 saved it that way without asking.
 
-**Quick or Full.** A Quick scan never runs password tests, whatever the Dry Run setting. A Full scan runs them once Dry Run is off; the dashboard warns you in Settings and asks before it starts one.
+**Check known CVEs is a separate setting**, on by default. It works whether or not passwords are tried. The CLI's `--dry-run` skips both.
+
+**Quick or Full.** Both check the same ports and look up CVEs. A Quick scan never tries passwords, whatever the settings. A Full scan does once you turn that on; the dashboard warns you in Settings and asks before every such scan.
+
+**The question before a scan** comes up the first time you scan a network, and before every scan that tries passwords. It says whether passwords will be tried, and whether names and versions of software are sent to nvd.nist.gov.
 
 **Works offline.** The pages load their styles, fonts and scripts from this app only, never from another website.
 
@@ -466,6 +489,9 @@ tailwindcss -i src/frontend/styles/app.css -o src/frontend/static/app.css --mini
 ```bash
 curl http://localhost:5000/api/devices
 curl http://localhost:5000/api/vulnerabilities?severity=critical
+
+# Findings from each device's latest scan by default; add earlier scans with
+curl http://localhost:5000/api/vulnerabilities?history=1
 curl http://localhost:5000/api/risk-summary
 curl -X POST -H "Content-Type: application/json" -d '{}' http://localhost:5000/api/scan/start
 ```
@@ -504,6 +530,9 @@ Router, Camera, Printer, Smart Speaker, Smart Display, Smart Home Hub, Smart App
 iot-security-scanner/
 ├── src/
 │   ├── cli.py                        # Unified CLI entry point
+│   ├── launcher.py                   # Started without options: opens the dashboard
+│   ├── app_paths.py                  # Where results and settings are kept
+│   ├── file_lock.py                  # One scan, and one dashboard, at a time
 │   ├── self_test.py                  # --self-test: do the bundled libraries work?
 │   ├── scanner/
 │   │   ├── network_discovery.py      # Phase 1: stdlib TCP ping sweep, host enumeration
@@ -526,6 +555,7 @@ iot-security-scanner/
 │   ├── api/
 │   │   ├── app.py                    # Phase 6: Flask routes (HTML + REST API)
 │   │   ├── host_guard.py             # Refuses requests under an unknown host name
+│   │   ├── network_range.py          # Only private ranges may be scanned
 │   │   ├── presentation.py           # Dashboard wording and ordering of findings
 │   │   └── config.py                 # Dashboard settings (JSON file)
 │   └── frontend/
@@ -540,6 +570,7 @@ iot-security-scanner/
 ├── pyproject.toml
 ├── Dockerfile
 ├── docker-compose.yml
+├── requirements-dev.txt              # Adds pytest and flake8
 └── requirements.txt
 ```
 
@@ -551,7 +582,7 @@ iot-security-scanner/
 |---|---|
 | Default Credential Testing | Tries `admin/admin`, `root/root` and `pi/raspberry`, in that order, on SSH, Telnet and HTTP Basic Auth, and stops at 3 failed logins per device. See [What the password check tries](#what-the-password-check-tries) |
 | Dangerous Protocol Detection | Flags Telnet (CRITICAL), FTP (HIGH), RTSP (HIGH), HTTP (MEDIUM) |
-| Context-Aware Severity | Telnet is never downgraded. For other ports, severity downgraded when a port is expected for the identified device type (never when only the MAC vendor suggests that type) |
+| Context-Aware Severity | Telnet is never downgraded. For other ports, severity downgraded when a port is expected for the identified device type, if that type has a confidence of at least 0.7 (never when only the MAC vendor suggests it) |
 | Banner Grabbing | HTTP `Server` headers and page titles extracted for fingerprinting |
 | UPnP Enumeration | Unicast M-SEARCH to the device and device description XML parsing, when a UPnP port is found open |
 | Service Version Detection | Product and version read from SSH, FTP and plain-HTTP banners during a vulnerability check |
@@ -569,8 +600,7 @@ iot-security-scanner/
 - The default-password check is narrow: three pairs, and at most 3 failed logins per device, so a device with several services has only the first ones tested. Web login forms are not tested, only HTTP Basic Auth
 - Service versions are only identified for SSH, FTP and plain-HTTP servers that announce them; services behind TLS are not identified
 - CVE matching compares version numbers only: a match means "may be affected", and distribution-patched software is only recognised when its banner names the distribution (see [CVE Lookup](#cve-lookup))
-- Scans are sequential and slow: about 10 minutes to sweep a /24 before any results
-- SQLite is the only supported database; the `--db-type postgresql` option is known to be broken
+- Devices are checked one at a time, so a network with many devices takes several minutes
 - UPnP/SSDP probing only runs when port 49152, 1900 or 5000 is found open, and none of those are in the default port list — add them with `--ports` to use it
 - Web dashboard scan triggers use background threads with no persistent job queue
 - MQTT and CoAP payloads are not actively probed — only port presence is noted
@@ -580,12 +610,10 @@ iot-security-scanner/
 ## Future Improvements
 
 - Identify services behind TLS and on non-standard ports, so more of a device can be checked against CVEs
-- Concurrent scanning to cut sweep time
 - MQTT broker interaction testing (unauthenticated subscribe/publish checks)
 - CoAP active probing (`GET /.well-known/core` resource discovery)
 - Scheduled recurring scans with change-detection alerts
 - Export to PDF / CSV for audit reporting
-- Docker image with pre-configured PostgreSQL backend
 - Passive scanning mode (ARP monitoring) to reduce active traffic footprint
 - Plugin interface for custom vulnerability checks and device signatures
 

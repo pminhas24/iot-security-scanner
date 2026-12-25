@@ -1,4 +1,6 @@
-# IoT Scanner — Setup Guide
+# IoT Scanner — Setup Guide (Docker)
+
+**On Windows you do not need this.** Download `iot-scanner.exe` and double-click it: see [Download and Run](README.md#download-and-run-windows). This guide is for Linux, Mac, or running the scanner in Docker.
 
 Scan your home or office network for IoT devices and security issues — no command-line knowledge needed after the one-time setup.
 
@@ -38,7 +40,7 @@ Visit [http://localhost:5000](http://localhost:5000) in your browser.
 
 **4. Scan your network**
 
-Click **Scan My Network** and keep the page open to follow the progress. The devices are listed when the scan has finished. A typical home network has 254 addresses, and checking them all can take 10 minutes or more.
+Click **Scan My Network**. For a new network you are asked to confirm that you own it or have permission to scan it. Keep the page open to follow the progress. The devices are listed when the scan has finished. Finding the devices takes less than a minute on a typical home network; checking them takes a few minutes more.
 
 **5. Stop the scanner**
 
@@ -62,10 +64,10 @@ Click **Settings** in the top-right corner to adjust:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| Subnet | Auto-detected | The network range to scan (e.g. `192.168.1.0/24`) |
-| Scan depth | Full | Full runs all checks; Quick checks ports and known CVEs but never tests passwords |
+| Subnet | Auto-detected | The network range to scan (e.g. `192.168.1.0/24`). Only private ranges up to /16 are accepted, not addresses on the internet |
+| Scan depth | Full | Both check the same ports. Full can also try default passwords, if that is turned on below; Quick never tries passwords, whatever the setting below |
 | Custom ports | — | Override the default port list (comma-separated) |
-| Dry Run | On | Password tests and CVE lookups only run when this is off. While it is on, the password tests are listed but no login is attempted; discovery and port scanning still connect to devices |
+| Try default passwords | Off | A Full scan also tries well-known factory passwords, with at most 3 wrong tries per device. You are asked before every scan that does this. Settings from an older version never turn it on |
 | Check known CVEs | On | Looks up each identified service in the public NVD database. It sends only the product name and version |
 
 ---
@@ -93,7 +95,7 @@ docker compose up --build
 
 ## Data & Privacy
 
-Scan results are stored in a Docker volume on your computer. One thing leaves it: when Dry Run is off and the known-CVE check is on, the name and version of each service found (nothing else) is sent to `services.nvd.nist.gov`. Untick **Check known CVEs** in Settings to switch that off.
+Scan results are stored in a Docker volume on your computer. One thing leaves it: while the known-CVE check is on, which is the default, the name and version of each service found (nothing else) is sent to `services.nvd.nist.gov`. Untick **Check known CVEs** in Settings to switch that off.
 
 To delete all stored data:
 

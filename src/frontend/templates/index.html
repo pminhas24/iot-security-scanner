@@ -3,9 +3,32 @@
 {% block title %}Network report | IoT Scanner{% endblock %}
 
 {% block content %}
-{% set summary = report(devices, scan_history) %}
+{% set summary = report(devices, scan_history, shown_scan, newer_scan, also_urgent or []) %}
 {% set scan = summary.scan %}
 
+{% set newer = summary.newer %}
+{% set shown = 'the last scan, which was stopped early' if scan and scan.status == 'incomplete' else 'the last completed scan' %}
+{% if newer and newer.status == 'running' %}
+  <p class="lead" role="status">A new scan is running. Until it finishes, this page shows the results of {{ shown }}.</p>
+{% elif newer and newer.status == 'failed' %}
+  <p class="warning" role="status">
+    <strong>The latest scan did not finish.</strong>
+    {% if newer.progress %}The scanner reported: {{ newer.progress }}.{% endif %}
+    This page shows {{ shown }}.
+  </p>
+{% elif newer and newer.status == 'incomplete' %}
+  <p class="warning" role="status">
+    <strong>The latest scan was stopped before it finished.</strong>
+    The list below is from {{ shown }}. For a device that was
+    fully checked before the stop, its own page shows the newer result.
+  </p>
+{% endif %}
+{% if also_urgent %}
+  <p class="warning" role="status">
+    <strong>A scan that was stopped early found problems that need attention now</strong> on
+    {% for d in also_urgent %}<a href="/device/{{ d.ip_address }}">{{ d.hostname or d.ip_address }}</a>{{ ', ' if not loop.last }}{% endfor %}.
+  </p>
+{% endif %}
 {% if error %}
   <div role="alert">
     <h1>Your results could not be loaded.</h1>
@@ -21,15 +44,17 @@
   </p>
   <h2>Run your first scan</h2>
   <ol class="steps">
-    <li>Open <strong>Settings</strong> at the top of the page and check that the subnet is your own network. It is filled in for you when it can be detected.</li>
-    <li>Press <strong>Scan My Network</strong>. Keep this page open to follow its progress.</li>
+    <li>Check that this is your own network: <strong id="detected-network" class="mono">looking...</strong> You can change it in <strong>Settings</strong> at the top of the page.</li>
+    <li>Press <strong>Scan My Network</strong> and confirm that you own this network or have permission to scan it. Keep this page open to follow the progress.</li>
     <li>When it finishes, your devices are listed here, the ones that need attention first.</li>
   </ol>
   <p class="aside">
-    <strong>Dry Run</strong> is on by default, so a first scan finds devices and
-    open ports but tries no passwords and looks up no known CVEs. Turn it off in
-    Settings when you are ready for those checks. Only scan a network you own or
-    have permission to test.
+    A first scan finds devices and open ports and looks up known flaws (CVEs) in
+    the software it recognises. For that, it sends the names and versions of the
+    software to nvd.nist.gov, unless you untick <strong>Check known CVEs</strong>
+    in Settings. It tries no passwords, unless you turn on
+    <strong>Try default passwords</strong> there. Only scan a network you
+    own or have permission to test.
   </p>
 
 {% elif summary.state == 'running' %}
@@ -125,7 +150,7 @@
         {{ past.scan_type | scan_type_label }} of <span class="mono">{{ past.network_range }}</span>:
         {% if past.status == 'running' %}running
         {% elif past.status == 'failed' %}did not finish
-        {% else %}{{ past.devices_found }} device{{ '' if past.devices_found == 1 else 's' }}{% endif %}
+        {% else %}{% if past.status == 'incomplete' %}stopped early, {% endif %}{{ past.devices_found }} device{{ '' if past.devices_found == 1 else 's' }}{% endif %}
       </span>
     </li>
     {% endfor %}

@@ -125,54 +125,63 @@ VENDOR_SIGNATURES: dict[str, tuple[DeviceType, float]] = {
 # ---------------------------------------------------------------------------
 # Hostname Patterns
 # Maps regex patterns → (DeviceType, confidence)
-# Patterns are matched case-insensitively against the device hostname.
+# Patterns are matched against whole words of the device hostname, ignoring
+# case: "cam" is in "front-cam-2", "CAM1" and "FrontDoorCam", but not in
+# "cameron" (#53).
 # ---------------------------------------------------------------------------
 
 HOSTNAME_PATTERNS: dict[str, tuple[DeviceType, float]] = {
     # Cameras
-    r"(?i)nest[-_ ]?cam": (DeviceType.CAMERA, 0.95),
-    r"(?i)cam|ipcam|camera|dvr|nvr": (DeviceType.CAMERA, 0.85),
-    r"(?i)hikvision|dahua|amcrest|reolink": (DeviceType.CAMERA, 0.9),
+    r"nest[-_ ]?cam": (DeviceType.CAMERA, 0.95),
+    r"cam|ipcam|webcam|wyze[-_ ]?cam|camera|dvr|nvr": (DeviceType.CAMERA, 0.85),
+    r"hikvision|dahua|amcrest|reolink": (DeviceType.CAMERA, 0.9),
 
     # Routers
-    r"(?i)router|gateway|modem|access[-_ ]?point|ap\d": (DeviceType.ROUTER, 0.85),
-    r"(?i)netgear|tp-?link|linksys|asus[-_ ]?rt|ubiquiti": (DeviceType.ROUTER, 0.8),
+    r"router|router(login|os)|(my|asus|dlink)router|gateway|modem|"
+    r"access[-_ ]?point|ap\d": (DeviceType.ROUTER, 0.85),
+    r"netgear|tp-?link(wifi|repeater|modem)?|linksys(smartwifi)?|"
+    r"asus[-_ ]?rt|ubiquiti": (DeviceType.ROUTER, 0.8),
 
     # Printers
-    r"(?i)printer|laserjet|deskjet|officejet|inkjet|mfp": (DeviceType.PRINTER, 0.9),
-    r"(?i)epson|canon[-_ ]?(mx|ts|tr)|brother[-_ ]?(hl|mfc)": (DeviceType.PRINTER, 0.85),
-    r"(?i)hp[0-9a-f]{6}": (DeviceType.PRINTER, 0.7),
+    r"printer|(laser|desk|office|ink)[-_ ]?jet|mfp": (DeviceType.PRINTER, 0.9),
+    r"epson([0-9a-f]{6}|et|ec|wf|xp|l)?|canon[-_ ]?(mx|ts|tr)|"
+    r"brother[-_ ]?(hl|mfc)": (DeviceType.PRINTER, 0.85),
+    r"hp[0-9a-f]{6}([0-9a-f]{6})?": (DeviceType.PRINTER, 0.7),
 
     # Smart Speakers
-    r"(?i)google[-_ ]?home|nest[-_ ]?(mini|hub|audio)": (DeviceType.SMART_SPEAKER, 0.9),
-    r"(?i)echo|alexa|fire[-_ ]?tv": (DeviceType.SMART_SPEAKER, 0.85),
-    r"(?i)sonos": (DeviceType.SMART_SPEAKER, 0.9),
-    r"(?i)homepod": (DeviceType.SMART_SPEAKER, 0.9),
+    r"google[-_ ]?home|nest[-_ ]?(mini|hub|audio)": (DeviceType.SMART_SPEAKER, 0.9),
+    r"echo([-_ ]?dot)?|alexa|fire[-_ ]?tv": (DeviceType.SMART_SPEAKER, 0.85),
+    r"sonos(zp)?": (DeviceType.SMART_SPEAKER, 0.9),
+    r"home[-_ ]?pod": (DeviceType.SMART_SPEAKER, 0.9),
 
     # Smart Displays
-    r"(?i)nest[-_ ]?hub[-_ ]?max|echo[-_ ]?show": (DeviceType.SMART_DISPLAY, 0.9),
+    r"nest[-_ ]?hub[-_ ]?max|echo[-_ ]?show": (DeviceType.SMART_DISPLAY, 0.9),
 
     # Smart Appliances
-    r"(?i)vacuum|roomba|roborock|deebot": (DeviceType.SMART_APPLIANCE, 0.9),
-    r"(?i)thermostat|ecobee|nest[-_ ]?thermostat": (DeviceType.SMART_APPLIANCE, 0.9),
-    r"(?i)garage|chamberlain|myq": (DeviceType.SMART_APPLIANCE, 0.85),
-    r"(?i)washer|dryer|fridge|dishwasher|oven": (DeviceType.SMART_APPLIANCE, 0.85),
+    r"vacuum|roomba|roborock|deebot": (DeviceType.SMART_APPLIANCE, 0.9),
+    r"thermostat|ecobee|nest[-_ ]?thermostat": (DeviceType.SMART_APPLIANCE, 0.9),
+    r"garage|chamberlain|myq": (DeviceType.SMART_APPLIANCE, 0.85),
+    r"washer|dryer|fridge|dishwasher|oven": (DeviceType.SMART_APPLIANCE, 0.85),
 
     # Smart Home Hubs
-    r"(?i)hub|bridge|smartthings|hue[-_ ]?bridge|hubitat": (DeviceType.SMART_HOME_HUB, 0.7),
+    # "GitHub", "DockerHub" and "EventHub" are not devices.
+    r"(?<!\bgit )(?<!\bdocker )(?<!\bevent )hub(v\d)?|"
+    r"bridge|smart[-_ ]?things|hue[-_ ]?bridge|hubitat": (DeviceType.SMART_HOME_HUB, 0.7),
 
     # Media Players
-    r"(?i)roku|chromecast|apple[-_ ]?tv|fire[-_ ]?stick|shield": (DeviceType.MEDIA_PLAYER, 0.9),
+    r"roku|chromecast|(apple|android)[-_ ]?tv|fire[-_ ]?stick|"
+    r"shield": (DeviceType.MEDIA_PLAYER, 0.9),
 
     # Phones
-    r"(?i)iphone|android|galaxy|pixel|oneplus": (DeviceType.PHONE, 0.8),
+    r"i[-_ ]?phone|android|galaxy|pixel|oneplus": (DeviceType.PHONE, 0.8),
 
     # Computers
-    r"(?i)desktop|laptop|workstation|macbook|imac": (DeviceType.COMPUTER, 0.8),
-    r"(?i)raspberry[-_ ]?pi|rpi": (DeviceType.COMPUTER, 0.9),
+    r"desktop|laptop|workstation|macbook([-_ ]?(pro|air))?|imac|"
+    r"pixel[-_ ]?book": (DeviceType.COMPUTER, 0.8),
+    r"raspberry[-_ ]?pi|rpi": (DeviceType.COMPUTER, 0.9),
 
     # NAS
-    r"(?i)nas|synology|qnap|diskstation": (DeviceType.NETWORK_STORAGE, 0.9),
+    r"nas|synology|qnap|disk[-_ ]?station": (DeviceType.NETWORK_STORAGE, 0.9),
 }
 
 

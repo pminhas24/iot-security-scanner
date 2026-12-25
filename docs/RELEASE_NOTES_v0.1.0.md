@@ -16,7 +16,7 @@ needed, and it does not need administrator rights.
   default) and flag risky ones such as Telnet, FTP and unencrypted HTTP.
 - **Classify devices** (router, camera, printer, and so on) from hostnames,
   web server headers and open ports.
-- **Check for default passwords** on SSH, Telnet and web logins. It tries at
+- **Check for default passwords** on SSH, Telnet and HTTP Basic logins. It tries at
   most 5 passwords per service, waits between attempts and stops after 3
   failures in a row, to reduce the risk of locking an account.
 - **Check for known vulnerabilities (CVEs).** It reads what software and version
@@ -199,7 +199,7 @@ again.
   banner (`OpenSSH_for_Windows_10.4`) is misread, so the version is not
   recognised and the device can show `no known CVEs found` for that service.
   Ignore a "no known CVEs found" result for OpenSSH for Windows. This will be
-  fixed in v0.1.1.
+  fixed in v0.2.0.
 - **The known-vulnerability check needs internet access.** Without it, devices
   are marked `CVE lookup unavailable` rather than clean.
 - **Scans are slow.** About 10 minutes to find the devices on a /24 network (see

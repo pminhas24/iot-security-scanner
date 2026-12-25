@@ -37,7 +37,8 @@ def check(*ports: int, device_type: str = "unknown",
         DiscoveredDevice(ip_address=IP),
         PortScanResult(IP, open_ports=infos,
                        dangerous_ports=[i for i in infos if i.is_dangerous]),
-        DeviceFingerprint(ip_address=IP, device_type=device_type))
+        DeviceFingerprint(ip_address=IP, device_type=device_type,
+                          classification_confidence=0.9))
 
 
 def found(report: VulnerabilityReport) -> list:
@@ -294,5 +295,6 @@ def test_telnet_on_another_port_is_not_downgraded_either():
                     danger_reason="Telnet", severity=Severity.CRITICAL)
     finding, = VulnerabilityChecker()._flag_dangerous_ports(
         PortScanResult(IP, open_ports=[port], dangerous_ports=[port]),
-        DeviceFingerprint(ip_address=IP, device_type="router"))
+        DeviceFingerprint(ip_address=IP, device_type="router",
+                          classification_confidence=0.9))
     assert finding.severity == Severity.CRITICAL

@@ -1,4 +1,4 @@
-# Build-only dependencies for the standalone scan-only exe (#4).
+# Build-only dependencies for the standalone exe (#4).
 # Not part of the runtime app -- install alongside requirements.txt only
 # when building iot-scanner.exe. Pinned to a version with Python 3.14
 # wheels (6.21.0 is the newest available as of this build).

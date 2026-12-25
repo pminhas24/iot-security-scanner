@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "iot-security-scanner"
-version = "0.1.1"
+version = "0.2.0"
 description = "Network-based IoT security scanner: discovery, fingerprinting, vulnerability checks, and risk reporting."
 requires-python = ">=3.11"
 dynamic = ["dependencies"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-py-modules = ["cli", "self_test"]
+py-modules = ["app_paths", "cli", "file_lock", "launcher", "self_test"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -29,4 +29,5 @@ pythonpath = ["."]
 markers = [
     "real_arp_reader: uses the real arp_table.read_neighbours (its I/O faked)",
     "expects_socket_attempt: checks the no-real-network guard itself",
+    "loopback: may use real sockets on 127.0.0.1, and nowhere else",
 ]

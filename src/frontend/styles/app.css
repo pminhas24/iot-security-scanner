@@ -205,6 +205,10 @@
   }
   /* The scan depth choices are whole sentences and need the room. */
   @media (min-width: 60rem) { .settings-grid { grid-template-columns: 1fr 1.9fr 1fr; } }
+  /* The question before a scan: the gap replaces the parts' own margins. */
+  .confirm-parts { display: flex; flex-direction: column; gap: 1.25rem; }
+  .settings .confirm-parts > * { margin-block: 0; max-width: 65ch; }
+  .settings .confirm-parts > .confirm-buttons { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.5rem; }
   .field label { display: block; font-weight: 600; }
   .field label.check { display: inline-flex; align-items: center; gap: 0.6rem; cursor: pointer; }
   .field-wide { grid-column: 1 / -1; }

@@ -190,6 +190,7 @@ class CredentialCheck:
         partial      some pairs were refused, then the check had to stop
         failed       tried, but there was no usable answer
         inconclusive it does not clearly refuse a wrong password
+        unconfirmed  a pair seemed to work, but the scan was stopped then
         not_tested   a limit was reached before any pair was tried
         not_offered  there is no password login here to test
         dry_run      nothing was tried because this is a dry run
@@ -200,6 +201,8 @@ class CredentialCheck:
     pairs_tried: int = 0
     pairs_total: int = 0
     reason: str = ""
+    # The last default pair sent seemed to work.
+    seemed_accepted: bool = False
 
 
 @dataclass
@@ -249,6 +252,8 @@ class DeviceScanResult:
     errors: list[str] = field(default_factory=list)
     # One line saying what the CVE check did; see cve_status.
     cve_check: str = ""
+    # The scan was stopped before all checks on this device were done.
+    stopped: bool = False
 
     def attempt(self, step: str, action: Callable[[], T]) -> Optional[T]:
         """
@@ -266,7 +271,8 @@ class DeviceScanResult:
     def risk_level(self) -> str:
         """The device's rating, "not_assessed" if it was never checked."""
         report = self.vulnerability_report
-        if report is None or (report.risk_level == "low" and self.errors):
+        if report is None or (
+                report.risk_level == "low" and (self.errors or self.stopped)):
             return NOT_ASSESSED
         return report.risk_level
 
@@ -277,6 +283,8 @@ class DeviceScanResult:
             return ""
         if self.errors:
             return f"Check failed: {'; '.join(self.errors)}"
+        if self.stopped:
+            return "the scan was stopped before this device was fully checked"
         report = self.vulnerability_report
         return (report and report.not_assessed_reason
                 or "vulnerability checks were not run")
@@ -294,6 +302,8 @@ class DeviceScanResult:
             result["not_assessed_reason"] = self.not_assessed_reason
         if self.errors:
             result["errors"] = self.errors
+        if self.stopped:
+            result["check_stopped"] = True
         if self.port_scan:
             result["port_scan"] = self.port_scan.to_dict()
         if self.fingerprint:

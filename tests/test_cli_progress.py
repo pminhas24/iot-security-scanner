@@ -1,8 +1,8 @@
 """
 The CLI (and exe) must show progress while sweeping a network (#23).
 
-A /24 sweep probes 254 addresses in turn and can take about ten minutes;
-before this the program printed nothing in that time and looked hung.
+A sweep of a large range can take minutes; before this the program printed
+nothing in that time and looked hung.
 
 Runs the real cli.main() with only the socket layer faked - no real
 connection is opened.
@@ -48,8 +48,8 @@ def test_sweep_prints_address_count_progress_and_found_devices(
 
     # /26 = 62 usable addresses. The user is told the size of the job...
     assert "Checking 62 address(es)" in out
-    # ...and roughly how long it can take (62 x 2.5 s = 155 s).
-    assert "up to about 3 minutes" in out
+    # ...and roughly how long it can take (2 rounds of 32, 2.5 s each).
+    assert "about 5 seconds if most are unused" in out
     # ...sees each device as it is found, not only at the end...
     assert f"Found device: {ALIVE}" in out
     # ...and gets hosts-done / total lines along the way and at the end.
@@ -100,7 +100,9 @@ def test_a_slow_large_sweep_never_goes_quiet_for_long(capsys):
     assert "/65534 addresses checked" in lines[0]
 
 
-def test_estimate_is_in_seconds_for_a_tiny_range(capsys):
+@pytest.mark.parametrize("total, estimate", [
+    (2, "about 2 seconds"), (254, "about 20 seconds"), (4094, "about 5 minutes")])
+def test_the_estimate_matches_the_number_of_workers(capsys, total, estimate):
     printer = cli._SweepPrinter(clock=lambda: 0.0)
-    printer(1, 2, 0, "10.0.0.1")
-    assert "up to about 5 seconds" in capsys.readouterr().out
+    printer(1, total, 0, "10.0.0.1")
+    assert estimate in capsys.readouterr().out

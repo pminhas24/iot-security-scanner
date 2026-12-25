@@ -4,9 +4,9 @@ Run this by hand before every release. It answers one question: **does
 `iot-scanner.exe` run a real scan on a Windows machine that has no Python?**
 
 The pass/fail signal is always the scan output — devices found, a results file
-written — never "the exe started".
+written — never "the exe started". Part 3 also tests what most people do: double-click it.
 
-- **Time needed:** about 45 to 60 minutes, most of it waiting for the network scan.
+- **Time needed:** about an hour.
 - **Internet access** on the clean machine, for the known-vulnerability (CVE) steps.
 - **You need:** the build machine, plus either Windows Sandbox on it or a second
   Windows PC without Python.
@@ -167,6 +167,45 @@ a home network.
   If antivirus removes or blocks the file, record the product name and the
   exact message — that is a finding, not something to work around.
 
+- [ ] **3.5** Double-click the exe in **File Explorer**, not from PowerShell. This
+  step is required: it is how most people will start it. If you can, use a copy you
+  downloaded with a browser. If "Windows protected your PC" appears now, follow
+  step 3.4 and note it.
+
+  **Expected:** a small window that says `IoT Scanner is running` and how to stop
+  it, and then a page in the browser with the heading `No scan yet.` The page
+  names a network, or says that none was detected.
+
+- [ ] **3.6** Double-click it again. **Expected:** the same page opens again, and
+  the second small window closes by itself.
+
+- [ ] **3.7** On the page, open **Settings**. **Try default passwords** is not
+  ticked, and **Check known CVEs** is. Enter
+  `8.8.8.0/24` as the subnet and save. **Expected:** it is refused, because it is
+  not a home or office network. Close Settings.
+
+- [ ] **3.8** On a second PC (2B): check that the network shown is yours, press
+  **Scan My Network**, read the question, tick that you own it, and start. In the
+  Sandbox, first find your home range as in step 4.1 and enter it in Settings.
+
+  **Expected:** the question says that no passwords will be tried, and that names
+  and versions of software are sent to nvd.nist.gov. Its text, box and buttons are
+  clearly apart. You cannot start without the tick; the progress moves; and your
+  router is in the list at the end. Devices that answered have a rating, ones that
+  did not are "not assessed". The page says that trying default passwords was
+  turned off, so passwords were not tested. It does not say that CVEs were not
+  looked up. Open one device: under **Not checked** it says
+  `skipped (turned off in Settings)` for the password check.
+
+  Then tick **Try default passwords** in Settings, save, and press
+  **Scan My Network** again. **Expected:** the question warns that the scan will
+  try default passwords. Press **Cancel**, and untick the setting again.
+
+- [ ] **3.9** Close the small window. **Expected:** the page can no longer be
+  reloaded. Double-click the exe once more: the results are still there. The
+  folder with the exe contains no new files; `%LOCALAPPDATA%\IoTScanner` does.
+  Close the window again before Part 4.
+
 ---
 
 ## Part 4 — Scan your home network (clean machine)
@@ -190,10 +229,9 @@ Only scan a network you own.
   echo "exit code: $LASTEXITCODE"
   ```
 
-  Replace `192.168.1.0/24` with your range. **Leave it running.** Every address
-  in the range is tried in turn, so finding the devices on a /24 network takes
-  about 10 minutes, and the whole run 10 to 20. While it works it prints
-  progress lines such as `64/254 addresses checked, 3 device(s) found`.
+  Replace `192.168.1.0/24` with your range. **Leave it running.** Finding the
+  devices on a /24 network takes less than a minute, and checking them a few
+  minutes more. While it works it prints progress lines such as `64/254 addresses checked, 3 device(s) found`.
 
 - [ ] **4.3** Check the result against the list below.
 
@@ -390,7 +428,18 @@ These **are failures**:
   Do not treat the absence of CVE findings here as a failure. Step 4.5 is the
   pass/fail test.
 
-- [ ] **4.7** Inside the Sandbox only: copy the results out before closing the
+- [ ] **4.7** Start another scan, and press Ctrl+C after the first
+  `Found device:` line:
+
+  ```powershell
+  .\iot-scanner.exe -r 192.168.1.0/24 -p -o stopped.json
+  ```
+
+  **Expected:** `INCOMPLETE` in the output, the devices found so far, and a file
+  `stopped.json`. When the prompt is back, type `echo "exit code: $LASTEXITCODE"`.
+  It should say 130; note it if it does not.
+
+- [ ] **4.8** Inside the Sandbox only: copy the results out before closing the
   window, because everything in the Sandbox is deleted when it closes:
 
   ```powershell
@@ -398,10 +447,6 @@ These **are failures**:
   ```
 
   They appear on the build machine in `dist\sandbox-out\`.
-
-- [ ] **4.8** (Optional) Confirm the dashboard is correctly absent:
-  `.\iot-scanner.exe --web` should print
-  `Error: the web dashboard could not start: ...` and return to the prompt.
 
 ---
 
@@ -413,7 +458,7 @@ These **are failures**:
   antivirus window helps.
 
   ```text
-  Smoke test for v0.1.1
+  Smoke test for v0.2.0
   Date:
   Build hash (SHA-256):
   Clean machine: Windows Sandbox / second PC (Windows version: )
@@ -424,6 +469,11 @@ These **are failures**:
   3.1 Hash matches on clean machine: yes / no
   3.4 SmartScreen appeared:         yes / no    Got past it: yes / no
       Antivirus reaction:           none / (product and message)
+  3.5 Double-click opens the page:  PASS / FAIL
+  3.6 Second double-click:          PASS / FAIL
+  3.7 Public range refused:         PASS / FAIL
+  3.8 Scan from the page:           PASS / FAIL
+  3.9 Results kept, folder clean:   PASS / FAIL
   4.2 Home network scan exit code:
       Range scanned:
       Devices found:                (router included: yes / no)
@@ -434,14 +484,15 @@ These **are failures**:
   4.5 CVE finding via helper:       PASS / FAIL / lookup unavailable (reason: )
       CVE check line seen:
   4.6 Real-network CVE lines seen (optional):
+  4.7 Ctrl+C keeps the results:     PASS / FAIL
 
-  Overall: PASS / FAIL / INCOMPLETE (4.4 or 4.5 not completed)
+  Overall: PASS / FAIL / INCOMPLETE (3.5, 3.8, 4.4 or 4.5 not completed)
 
   Failures and anything odd (exact messages):
   ```
 
-- [ ] **5.2** If everything passed — including steps 4.4 and 4.5 and a run on a
-  clean machine (2A or 2B) — close #5. If 4.4 was not run, or 4.5 only ever
+- [ ] **5.2** If everything passed — including steps 3.5, 3.8, 4.4 and 4.5 and a run on a
+  clean machine (2A or 2B) — close #5. If 3.5, 3.8 or 4.4 was not run, or 4.5 only ever
   showed "lookup unavailable", the result is INCOMPLETE:
   leave #5 open and decide there whether to release without it. The release (#12) must attach the
   exe with the **same build hash** you recorded here. If you rebuild for any

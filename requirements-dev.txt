@@ -1,0 +1,4 @@
+# To run the tests and the linter. Not part of the program.
+-r requirements.txt
+flake8==7.3.0
+pytest==8.2.2

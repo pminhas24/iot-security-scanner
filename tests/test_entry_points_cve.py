@@ -313,19 +313,18 @@ def test_dashboard_scan_fingerprints_and_reports_a_cve(
     from api.app import create_app
 
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
-    app = create_app({"db_type": "sqlite", "db_path": str(tmp_path / "d.db")})
+    app = create_app({"db_path": str(tmp_path / "d.db")})
     app.config["TESTING"] = True
 
     with app.test_client() as client:
         # Default settings: CVE lookup is on without being asked for.
         assert client.get("/api/settings").get_json()["enable_cve_lookup"] is True
-        # Dry run is on by default and skips the lookup, so turn it off.
-        client.post("/api/settings", json={
-            "custom_ports": str(BANNER_PORT), "dry_run": False,
-        })
+        # Passwords stay off, which does not hold the lookup back.
+        client.post("/api/settings", json={"custom_ports": str(BANNER_PORT)})
 
         started = client.post("/api/scan/start", json={
             "network_range": f"{TARGET}/32", "scan_type": "full",
+            "confirmed_range": f"{TARGET}/32",
         })
         assert started.status_code == 200
 
