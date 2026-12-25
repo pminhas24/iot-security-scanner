@@ -14,6 +14,7 @@ dashboard instead (see launcher.py).
 """
 
 import argparse
+import errno
 import json
 import logging
 import os
@@ -671,13 +672,16 @@ def _replace_file(path: Path, text: str) -> bool:
     try:
         try:
             file = open(part, "w")
-        except OSError:
+        except OSError as e:
+            if e.errno in (errno.ENOSPC, errno.EDQUOT):
+                raise  # writing directly would empty the older file first
             return False
         with file:
             file.write(text)
-        os.replace(part, path)
-    except PermissionError:
-        return False
+        try:
+            os.replace(part, path)
+        except OSError:
+            return False
     finally:
         part.unlink(missing_ok=True)
     return True

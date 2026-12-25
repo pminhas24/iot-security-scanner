@@ -21,9 +21,9 @@
 <p>This device was not assessed, so this scan cannot say whether it is safe.
 {%- if device.not_assessed_reason %} Reason: {{ device.not_assessed_reason }}{% endif %}</p>
 {% endif %}
-{% if device.has_earlier_findings %}
-<p>The latest check was stopped before it finished, so this list also has the
-problems from the scan before. Some of them may be fixed by now: scan again to find out.</p>
+{% if device.combined %}
+<p>A check of this device was stopped before it finished, so this list combines
+the results of more than one scan. Some of the problems may be fixed by now: scan again to find out.</p>
 {% endif %}
 {% if to_fix %}
 <ol class="fixes">

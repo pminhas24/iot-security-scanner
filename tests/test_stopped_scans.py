@@ -3,6 +3,7 @@ What a scan stopped with Ctrl+C may and may not hide (#53, #54).
 Fakes only: no network.
 """
 import builtins
+import errno
 import html
 import re
 import sqlite3
@@ -85,7 +86,9 @@ def test_a_half_checked_device_never_hides_a_worse_result(
                      incomplete=True)
     assert client.get(f"/api/devices/{IP}").json["risk_level"] == expected
     listed = client.get("/api/vulnerabilities").json["vulnerabilities"]
-    assert {v["severity"] for v in listed} == ({expected} - {"low"})
+    # Findings of a half check are listed as well, but a whole one settles it.
+    half = {record[0] for record in later if record and record[1]}
+    assert {v["severity"] for v in listed} == ({expected} | half) - {"low"}
 
 
 def test_the_same_rating_with_fewer_findings_does_not_replace_the_full_one(dashboard):
@@ -291,10 +294,10 @@ def test_a_worse_half_check_does_not_hide_what_was_known(dashboard):
             "critical finding", "high finding"]
     assert len(client.get("/api/vulnerabilities?severity=high")
                .json["vulnerabilities"]) == 1
-    assert "problems from the scan before" in page(client, f"/device/{IP}")
+    assert "stopped before it finished" in page(client, f"/device/{IP}")
     db.save_scan("x", "full", [rated("low")])
     assert client.get("/api/vulnerabilities").json["vulnerabilities"] == []
-    assert "problems from the scan before" not in page(client, f"/device/{IP}")
+    assert "stopped before it finished" not in page(client, f"/device/{IP}")
 
 
 def test_a_password_that_seemed_to_work_is_listed_as_not_checked():
@@ -330,3 +333,56 @@ def test_a_missing_folder_is_reported_by_the_name_the_user_gave(tmp_path):
     with pytest.raises(OSError) as error:
         cli._save_json([rated("low")], str(tmp_path / "no" / "x.json"))
     assert ".part" not in str(error.value)
+
+
+def test_a_password_found_by_a_stopped_scan_is_shown_beside_a_higher_score(dashboard):
+    db, client = dashboard
+    whole = rated("high", score=60)
+    whole.vulnerability_report.password_check = (
+        "Password check: skipped (not part of this scan)")
+    db.save_scan("x", "quick", [whole])
+    for _ in range(2):  # the same finding twice is listed once
+        half = rated("high", True, 55)
+        half.vulnerability_report.vulnerabilities = [VulnerabilityDetail(
+            "default_credentials", Severity.CRITICAL, "admin/admin accepted", port=22)]
+        half.vulnerability_report.password_check = (
+            "Password check: SSH port 22: default password ACCEPTED")
+        db.save_scan("x", "full", [half], incomplete=True)
+    device = client.get(f"/api/devices/{IP}").json
+    assert device["risk_score"] == 60 and "ACCEPTED" in device["password_check"]
+    for listed in (device["vulnerabilities"],
+                   client.get("/api/vulnerabilities").json["vulnerabilities"]):
+        assert sorted(v["details"] for v in listed) == [
+            "admin/admin accepted", "high finding"]
+    critical = client.get("/api/vulnerabilities?severity=critical").json
+    assert len(critical["vulnerabilities"]) == 1
+    assert "admin/admin accepted" in page(client, f"/device/{IP}")
+
+
+@pytest.mark.parametrize("code, survives", [("ENOSPC", True), ("EROFS", False)])
+def test_a_full_disk_leaves_the_older_file_alone(tmp_path, monkeypatch, code, survives):
+    output = tmp_path / "results.json"
+    output.write_text("older")
+    real = builtins.open
+
+    def no_part(name, *args, **kwargs):
+        if str(name).endswith(".part"):
+            raise OSError(getattr(errno, code), "refused")
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", no_part)
+    if survives:
+        with pytest.raises(OSError):
+            cli._save_json([rated("low")], str(output))
+    else:
+        cli._save_json([rated("low")], str(output))
+    assert (output.read_text() == "older") is survives
+
+
+def test_a_file_mounted_on_its_own_is_written_directly(tmp_path, monkeypatch):
+    def busy(*_args):
+        raise OSError(errno.EBUSY, "busy")
+
+    monkeypatch.setattr("os.replace", busy)
+    cli._save_json([rated("low")], str(tmp_path / "x.json"))
+    assert (tmp_path / "x.json").read_text().startswith("[")

@@ -674,19 +674,33 @@ class DatabaseManager:
                     FROM devices d JOIN scans s ON s.scan_id = d.scan_id))
             WHERE whole IS NULL OR age <= whole"""
     LATEST_DEVICES = f"SELECT device_id FROM ({_CANDIDATES}) WHERE place = 1"
-    # The whole records behind the half-done ones that count: their findings
-    # still stand, except those (v) that the later record (n) has as well.
-    KEPT_FINDINGS = f"""
-        v.severity != 'info' AND d.device_id IN (
-            SELECT device_id FROM ({_CANDIDATES})
-            WHERE place > 1 AND NOT half_done)
-        AND NOT EXISTS (
-            SELECT 1 FROM vulnerabilities n
-            JOIN devices nd ON nd.device_id = n.device_id
-            WHERE nd.ip_address = d.ip_address
-            AND nd.device_id IN ({LATEST_DEVICES})
-            AND n.vuln_type = v.vuln_type AND n.port IS v.port
-            AND n.details = v.details)"""
+
+    def _standing_findings(self, ip_address: Optional[str] = None) -> list[dict]:
+        """
+        Every finding that still stands, for one device or for all.
+
+        Half a check does not settle what another one found, so the findings
+        of all records that may count are combined, each listed once.
+        """
+        query = f"""
+            SELECT c.place, v.*, d.ip_address, d.hostname, d.device_type
+            FROM vulnerabilities v JOIN devices d ON d.device_id = v.device_id
+            JOIN ({self._CANDIDATES}) c ON c.device_id = d.device_id
+            WHERE (c.place = 1 OR v.severity != 'info')"""
+        params: list = []
+        if ip_address is not None:
+            query += " AND d.ip_address = ?"
+            params.append(ip_address)
+        first_place: dict[tuple, int] = {}
+        findings = []
+        for row in self._conn.execute(query + " ORDER BY c.place, v.vuln_id", params):
+            finding = dict(row)
+            place = finding.pop("place")
+            key = tuple(finding[k] for k in (
+                "ip_address", "vuln_type", "severity", "port", "details"))
+            if first_place.setdefault(key, place) == place:
+                findings.append(finding)
+        return findings
 
     def get_latest_scan(self) -> Optional[dict]:
         """The latest scan that finished, whose results are shown."""
@@ -826,20 +840,20 @@ class DatabaseManager:
             for r in cursor.fetchall()
         ]
 
-        cursor.execute(
-            "SELECT * FROM vulnerabilities WHERE device_id = ?",
-            (device_id,),
-        )
-        found = [dict(r) for r in cursor.fetchall()]
-        cursor.execute(
-            f"""SELECT v.* FROM vulnerabilities v
-                JOIN devices d ON d.device_id = v.device_id
-                WHERE d.ip_address = ? AND {self.KEPT_FINDINGS}""",
-            (ip_address,),
-        )
-        kept = [dict(r) for r in cursor.fetchall()]
-        device["vulnerabilities"] = found + kept
-        device["has_earlier_findings"] = bool(kept)
+        device["vulnerabilities"] = self._standing_findings(ip_address)
+        device["combined"] = any(
+            v["device_id"] != device_id for v in device["vulnerabilities"])
+        if " port " not in device["password_check"]:
+            # It tried no passwords; say what another record's check did.
+            cursor.execute(
+                f"""SELECT password_check FROM devices d
+                    JOIN ({self._CANDIDATES}) c ON c.device_id = d.device_id
+                    WHERE d.ip_address = ? AND password_check LIKE '% port %'
+                    ORDER BY c.place LIMIT 1""",
+                (ip_address,),
+            )
+            if other := cursor.fetchone():
+                device["password_check"] = other["password_check"]
 
         return device
 
@@ -864,7 +878,10 @@ class DatabaseManager:
         if self._conn is None:
             raise DatabaseError("Not connected to database")
 
-        cursor = self._conn.cursor()
+        if not device_id and not history:
+            found = [v for v in self._standing_findings()
+                     if not severity or v["severity"] == severity]
+            return sorted(found, key=lambda v: (v["severity"], v["ip_address"]))
 
         query = """
             SELECT v.*, d.ip_address, d.hostname, d.device_type
@@ -873,24 +890,14 @@ class DatabaseManager:
             WHERE 1=1
         """
         params: list = []
-
         if severity:
             query += " AND v.severity = ?"
             params.append(severity)
         if device_id:
             query += " AND v.device_id = ?"
             params.append(device_id)
-        elif not history:
-            query += (f" AND (d.device_id IN ({self.LATEST_DEVICES})"
-                      f" OR ({self.KEPT_FINDINGS}))")
-
         query += " ORDER BY v.severity, d.ip_address"
-
-        cursor.execute(query, params)
-        return [
-            dict(r)
-            for r in cursor.fetchall()
-        ]
+        return [dict(r) for r in self._conn.execute(query, params)]
 
     def get_scan_history(self, limit: int = 20) -> list[dict]:
         """
