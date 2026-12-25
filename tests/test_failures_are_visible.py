@@ -592,6 +592,15 @@ def test_a_silent_device_is_not_said_to_have_no_open_ports():
     assert "did not answer" in report.password_check and "did not answer" in line
 
 
+def test_passwords_turned_off_are_named_even_if_no_device_answered():
+    scan = PortScanner(probe=lambda *_a: ProbeResult.CLOSED).scan_device(IPS[0])
+    report = VulnerabilityChecker(
+        test_credentials=False, why_no_credentials="turned off in Settings"
+    ).check(DiscoveredDevice(IPS[0], state="up"), scan)
+    assert report.risk_level == "not_assessed"
+    assert report.password_check == "Password check: skipped (turned off in Settings)"
+
+
 def test_a_failed_password_check_is_listed_once(monkeypatch):
     install(monkeypatch, http=lambda u, p: True)
     report = check(80)

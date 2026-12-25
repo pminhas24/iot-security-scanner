@@ -267,6 +267,7 @@ def test_first_visit_explains_what_to_do(dashboard):
     assert "No scan yet" in text
     assert "Scan My Network" in text and "Settings" in text
     assert "tries no passwords" in text and "nvd.nist.gov" in text
+    assert "unless you untick Check known CVEs in Settings" in " ".join(text.split())
     assert "Dry Run" not in text
     assert "no such table" not in text
     assert "<table" not in client.get("/").get_data(as_text=True)

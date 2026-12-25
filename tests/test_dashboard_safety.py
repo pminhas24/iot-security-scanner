@@ -440,7 +440,7 @@ NODE = shutil.which("node")
 # which requests were sent, and whether the settings warning is hidden.
 APP_JS_HARNESS = """
 const fs = require('fs'), vm = require('vm');
-const { settings, answer } = JSON.parse(process.argv[2]);
+const { settings, answer, save, unconfirmed } = JSON.parse(process.argv[2]);
 const elements = {}, asked = [], posts = [], bodies = [];
 function element(id) {
   const classes = new Set(['hidden']);
@@ -466,6 +466,9 @@ const context = {
   EventSource: function () { this.addEventListener = () => {}; },
   fetch: async (url, options) => {
     if (options) { posts.push(url); bodies.push(JSON.parse(options.body)); }
+    if (unconfirmed && url === '/api/scan/start' && !bodies.at(-1).confirmed_range)
+      return { ok: false, status: 428, json: async () => (
+        { needs_confirmation: true, network_range: unconfirmed }) };
     return { ok: true, status: 200, json: async () => url === '/api/settings' ? settings : {} };
   },
 };
@@ -477,6 +480,12 @@ const warningHidden = () =>
 (async () => {
   context.toggleSettings();
   await settle();
+  if (save) {
+    context.saveSettings({ preventDefault() {} });
+    await settle();
+    console.log(JSON.stringify({ posts, bodies }));
+    return;
+  }
   const onLoad = warningHidden();
   element('setting-passwords').checked = !element('setting-passwords').checked;
   element('setting-passwords').listeners.change();
@@ -484,7 +493,8 @@ const warningHidden = () =>
   context.startScan();
   await settle();
   const shown = id => !element(id).classList.contains('hidden');
-  if (shown('scan-confirm')) {
+  while (shown('scan-confirm')) {
+    const before = posts.length;
     asked.push({ range: element('confirm-range').textContent,
                  passwords: shown('confirm-passwords'), owner: shown('confirm-owner'),
                  cve: shown('confirm-cve') });
@@ -492,9 +502,11 @@ const warningHidden = () =>
     for (const what of ['passwords', 'cve'])
       if (shown(`confirm-${what}`) === shown(`confirm-no-${what}`)) throw new Error(what);
     // The browser itself would refuse to send the form without the tick.
-    context.confirmScan({ preventDefault() {} });
-    await settle();
-    if (element('confirm-box').required && posts.length) throw new Error('no tick');
+    if (element('confirm-box').required) {
+      context.confirmScan({ preventDefault() {} });
+      await settle();
+      if (posts.length > before) throw new Error('no tick');
+    }
     element('confirm-box').checked = true;
     if (answer) context.confirmScan({ preventDefault() {} }); else context.cancelScan();
     await settle();
@@ -507,11 +519,11 @@ const warningHidden = () =>
 
 def _run_app_js(tmp_path: Path, depth: str, try_passwords: bool, answer: bool,
                 confirmed: tuple = (), subnet: str = "10.0.0.0/24",
-                cve: bool = True) -> dict:
+                cve: bool = True, **state: object) -> dict:
     harness = tmp_path / "harness.js"
     harness.write_text(APP_JS_HARNESS, encoding="utf-8")
     script = ROOT / "src" / "frontend" / "static" / "app.js"
-    state = {"answer": answer, "settings": {
+    state |= {"answer": answer, "settings": {
         "subnet": subnet, "scan_depth": depth,
         "try_passwords": try_passwords, "enable_cve_lookup": cve,
         "confirmed_ranges": confirmed,
@@ -538,6 +550,28 @@ def test_scan_that_tries_passwords_asks_first(tmp_path, answer, posts):
         {"range": "10.0.0.0/24", "passwords": True, "owner": True, "cve": True}]
     assert result["posts"] == posts
     assert [b["confirmed_range"] for b in result["bodies"]] == ["10.0.0.0/24"] * answer
+
+
+@needs_node
+@pytest.mark.parametrize("cve", [True, False])
+@pytest.mark.parametrize("tries", [True, False])
+def test_saving_the_form_unchanged_changes_neither_box(tmp_path, tries, cve):
+    sent, = _run_app_js(tmp_path, "full", tries, True, cve=cve, save=True)["bodies"]
+    assert sent["try_passwords"] is tries and sent["enable_cve_lookup"] is cve
+
+
+@needs_node
+@pytest.mark.parametrize("cve", [True, False])
+@pytest.mark.parametrize("tries", [True, False])
+def test_the_question_asked_by_the_server_says_the_same(tmp_path, tries, cve):
+    """The server can ask for a confirmation the page thought it had."""
+    result = _run_app_js(tmp_path, "full", tries, True, ("10.0.0.0/24",), cve=cve,
+                         unconfirmed="10.0.0.0/24")
+    assert result["asked"][-1] == {
+        "range": "10.0.0.0/24", "passwords": tries, "owner": True, "cve": cve}
+    assert len(result["bodies"]) == 2
+    for sent in result["bodies"]:
+        assert sent["tries_passwords"] is tries and sent["looks_up_cves"] is cve
 
 
 @needs_node

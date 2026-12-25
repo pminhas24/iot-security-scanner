@@ -65,7 +65,7 @@ Click **Settings** in the top-right corner to adjust:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | Subnet | Auto-detected | The network range to scan (e.g. `192.168.1.0/24`). Only private ranges up to /16 are accepted, not addresses on the internet |
-| Scan depth | Full | Full runs all checks; Quick never tries passwords, whatever the setting below |
+| Scan depth | Full | Both check the same ports. Full can also try default passwords, if that is turned on below; Quick never tries passwords, whatever the setting below |
 | Custom ports | — | Override the default port list (comma-separated) |
 | Try default passwords | Off | A Full scan also tries well-known factory passwords, with at most 3 wrong tries per device. You are asked before every scan that does this. Settings from an older version never turn it on |
 | Check known CVEs | On | Looks up each identified service in the public NVD database. It sends only the product name and version |
