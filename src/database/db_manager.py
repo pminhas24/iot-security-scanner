@@ -660,9 +660,8 @@ class DatabaseManager:
     # The record that counts for each device: the latest whole one, or a later
     # one that was left half done if that is worse. Half a check may add
     # problems, but says nothing about the ones it did not get to.
-    LATEST_DEVICES = f"""
-        SELECT device_id FROM (
-            SELECT device_id, ROW_NUMBER() OVER (
+    _CANDIDATES = f"""
+            SELECT device_id, half_done, ROW_NUMBER() OVER (
                 PARTITION BY ip_address ORDER BY rating DESC, age) AS place
             FROM (
                 SELECT *, MIN(CASE WHEN NOT half_done THEN age END) OVER (
@@ -673,8 +672,21 @@ class DatabaseManager:
                         ROW_NUMBER() OVER (
                             PARTITION BY d.ip_address ORDER BY {ENDED}) AS age
                     FROM devices d JOIN scans s ON s.scan_id = d.scan_id))
-            WHERE whole IS NULL OR age <= whole)
-        WHERE place = 1"""
+            WHERE whole IS NULL OR age <= whole"""
+    LATEST_DEVICES = f"SELECT device_id FROM ({_CANDIDATES}) WHERE place = 1"
+    # The whole records behind the half-done ones that count: their findings
+    # still stand, except those (v) that the later record (n) has as well.
+    KEPT_FINDINGS = f"""
+        v.severity != 'info' AND d.device_id IN (
+            SELECT device_id FROM ({_CANDIDATES})
+            WHERE place > 1 AND NOT half_done)
+        AND NOT EXISTS (
+            SELECT 1 FROM vulnerabilities n
+            JOIN devices nd ON nd.device_id = n.device_id
+            WHERE nd.ip_address = d.ip_address
+            AND nd.device_id IN ({LATEST_DEVICES})
+            AND n.vuln_type = v.vuln_type AND n.port IS v.port
+            AND n.details = v.details)"""
 
     def get_latest_scan(self) -> Optional[dict]:
         """The latest scan that finished, whose results are shown."""
@@ -696,21 +708,15 @@ class DatabaseManager:
 
     def get_urgent_from_stopped_scans(self, shown_scan_id: int) -> list[dict]:
         """
-        Devices at critical or high risk according to a stopped scan that is
-        newer than the scan shown, or than nothing if that was stopped too.
+        Devices at critical or high risk according to a stopped scan, if no
+        later scan checked them again.
         """
         if self._conn is None:
             raise DatabaseError("Not connected to database")
         return [dict(row) for row in self._conn.execute(
-            f"""WITH places AS (
-                    SELECT s.scan_id, s.status,
-                        ROW_NUMBER() OVER (ORDER BY {ENDED}) AS age
-                    FROM scans s),
-                shown AS (SELECT * FROM places WHERE scan_id = ?)
-                SELECT d.ip_address, d.hostname, d.risk_level
-                FROM devices d JOIN places p ON p.scan_id = d.scan_id, shown
-                WHERE p.status = 'incomplete' AND p.scan_id != shown.scan_id
-                AND (p.age < shown.age OR shown.status = 'incomplete')
+            f"""SELECT d.ip_address, d.hostname, d.risk_level
+                FROM devices d JOIN scans s ON s.scan_id = d.scan_id
+                WHERE s.status = 'incomplete' AND s.scan_id != ?
                 AND d.risk_level IN ('critical', 'high')
                 AND d.device_id IN ({self.LATEST_DEVICES})
                 ORDER BY d.risk_score DESC, d.ip_address""",
@@ -824,10 +830,16 @@ class DatabaseManager:
             "SELECT * FROM vulnerabilities WHERE device_id = ?",
             (device_id,),
         )
-        device["vulnerabilities"] = [
-            dict(r)
-            for r in cursor.fetchall()
-        ]
+        found = [dict(r) for r in cursor.fetchall()]
+        cursor.execute(
+            f"""SELECT v.* FROM vulnerabilities v
+                JOIN devices d ON d.device_id = v.device_id
+                WHERE d.ip_address = ? AND {self.KEPT_FINDINGS}""",
+            (ip_address,),
+        )
+        kept = [dict(r) for r in cursor.fetchall()]
+        device["vulnerabilities"] = found + kept
+        device["has_earlier_findings"] = bool(kept)
 
         return device
 
@@ -869,7 +881,8 @@ class DatabaseManager:
             query += " AND v.device_id = ?"
             params.append(device_id)
         elif not history:
-            query += f" AND d.device_id IN ({self.LATEST_DEVICES})"
+            query += (f" AND (d.device_id IN ({self.LATEST_DEVICES})"
+                      f" OR ({self.KEPT_FINDINGS}))")
 
         query += " ORDER BY v.severity, d.ip_address"
 

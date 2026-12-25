@@ -52,7 +52,8 @@ the public NVD database on the internet.
 - The last finished scan stays on the page while a new one runs or if it fails.
   A scan that was killed no longer blocks new ones.
 - Half a check never replaces a worse result: if a scan is stopped, the problems
-  already known for a device stay, and new serious ones are named on the page.
+  already known for a device stay listed, and new serious ones are named on the
+  main page.
 - Ctrl+C on the command line keeps the results so far, marked as incomplete.
   The exit code is then 130; it was 0.
 - A port is only rated lower for being normal on a kind of device if the kind is

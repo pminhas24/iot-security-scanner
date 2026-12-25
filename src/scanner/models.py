@@ -201,7 +201,7 @@ class CredentialCheck:
     pairs_tried: int = 0
     pairs_total: int = 0
     reason: str = ""
-    # The last login sent was a default pair, and it seemed to work.
+    # The last default pair sent seemed to work.
     seemed_accepted: bool = False
 
 

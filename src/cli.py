@@ -658,6 +658,31 @@ def _print_results(
         print()
 
 
+def _replace_file(path: Path, text: str) -> bool:
+    """
+    Put a whole new file in the place of an older one, which survives if this
+    is stopped or the disk is full. Returns False if it cannot be done that
+    way: for /dev/stdout, a file that is open elsewhere, or a read-only folder.
+    """
+    if path.exists() and not path.is_file():
+        return False
+    path = Path(os.path.realpath(path))
+    part = path.with_name(f"{path.name}.{os.getpid()}.part")
+    try:
+        try:
+            file = open(part, "w")
+        except OSError:
+            return False
+        with file:
+            file.write(text)
+        os.replace(part, path)
+    except PermissionError:
+        return False
+    finally:
+        part.unlink(missing_ok=True)
+    return True
+
+
 def _save_json(
     results: list[DeviceScanResult], output_path: str, cve_status: str = "off",
     incomplete: bool = False,
@@ -680,20 +705,9 @@ def _save_json(
             entry["scan_incomplete"] = True
         data.append(entry)
     text = json.dumps(data, indent=2)
-    path = Path(os.path.realpath(output_path))
-    if path.exists() and not path.is_file():
-        # Such as /dev/stdout: there is nothing to replace.
+    if not _replace_file(Path(output_path), text):
         with open(output_path, "w") as f:
             f.write(text)
-    else:
-        # An older file is only replaced by a whole new one.
-        part = path.with_name(f"{path.name}.{os.getpid()}.part")
-        try:
-            with open(part, "w") as f:
-                f.write(text)
-            os.replace(part, path)
-        finally:
-            part.unlink(missing_ok=True)
     print(f"[+] Results saved to {output_path}")
 
 

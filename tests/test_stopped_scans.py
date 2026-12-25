@@ -234,3 +234,99 @@ def test_a_device_such_as_nul_is_written_to_directly(tmp_path, monkeypatch):
 def test_joined_names(name, kind):
     match = DeviceFingerprinter()._match_hostname_pattern(name)
     assert (match[0].value if match else None) == kind
+
+
+# --- Found in the last review ------------------------------------------------
+
+@pytest.mark.parametrize("stop_at, line, level", [
+    (1, "1 of 3 default passwords refused", "not_assessed"),
+    (2, "seemed to be ACCEPTED", "not_assessed"),
+    (3, "SSH port 22: default password ACCEPTED", "high"),
+])
+def test_a_stop_in_any_pause_between_logins_is_reported_truly(
+        monkeypatch, stop_at, line, level):
+    """admin/admin is refused, root/root works, then a made-up one is refused."""
+    login_fakes.install(
+        monkeypatch, ssh=lambda user, password: (user, password) == ("root", "root"))
+    pauses = []
+
+    def pause(_seconds):
+        pauses.append(1)
+        if len(pauses) == stop_at:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr("time.sleep", pause)
+    report = interrupted(VulnerabilityChecker(), PortInfo(port=22), PortInfo(port=80))
+    assert line in report.password_check
+    assert "HTTP port 80: NOT tested (the scan was stopped)" in report.password_check
+    shown = DeviceScanResult(DiscoveredDevice(IP), vulnerability_report=report)
+    shown.stopped = True
+    assert shown.risk_level == level and len(pauses) == stop_at
+    found = [v for v in report.vulnerabilities if v.severity is Severity.CRITICAL]
+    assert len(found) == (stop_at == 3)
+
+
+def test_an_urgent_device_missing_from_the_next_scan_stays_named(dashboard):
+    db, client = dashboard
+    db.save_scan("x", "full", [rated("critical")], incomplete=True)
+    other = rated("low")
+    other.device.ip_address = "10.0.0.2"
+    for results in ([other], []):
+        db.save_scan("x", "targeted", results)
+        assert f"/device/{IP}" in client.get("/").get_data(as_text=True)
+        assert "Nothing needs urgent attention" not in page(client)
+
+
+def test_a_worse_half_check_does_not_hide_what_was_known(dashboard):
+    db, client = dashboard
+    known = rated("high")
+    known.vulnerability_report.vulnerabilities += [
+        VulnerabilityDetail("cve_match", Severity.CRITICAL, "critical finding"),
+        VulnerabilityDetail("check_failed", Severity.INFO, "old note")]
+    db.save_scan("x", "full", [known])
+    db.save_scan("x", "full", [rated("critical", True)], incomplete=True)
+    for listed in (client.get(f"/api/devices/{IP}").json["vulnerabilities"],
+                   client.get("/api/vulnerabilities").json["vulnerabilities"]):
+        assert sorted(v["details"] for v in listed) == [
+            "critical finding", "high finding"]
+    assert len(client.get("/api/vulnerabilities?severity=high")
+               .json["vulnerabilities"]) == 1
+    assert "problems from the scan before" in page(client, f"/device/{IP}")
+    db.save_scan("x", "full", [rated("low")])
+    assert client.get("/api/vulnerabilities").json["vulnerabilities"] == []
+    assert "problems from the scan before" not in page(client, f"/device/{IP}")
+
+
+def test_a_password_that_seemed_to_work_is_listed_as_not_checked():
+    from api.presentation import not_checked
+    gap, = not_checked({"password_check": (
+        "Password check: SSH port 22: a default password seemed to be ACCEPTED, "
+        "but the scan was stopped before this was confirmed")})
+    assert "seemed to be ACCEPTED" in gap["details"]
+
+
+@pytest.mark.parametrize("broken", ["replace", "part"])
+def test_a_file_that_cannot_be_swapped_is_written_directly(
+        tmp_path, monkeypatch, broken):
+    """Such as one that is open in another program, or in a read-only folder."""
+    output = tmp_path / "results.json"
+    output.write_text("older")
+    real = builtins.open
+
+    def refuse(*_args):
+        raise PermissionError("in use")
+
+    if broken == "replace":
+        monkeypatch.setattr("os.replace", refuse)
+    else:
+        monkeypatch.setattr(builtins, "open", lambda name, *a, **k: (
+            refuse() if str(name).endswith(".part") else real(name, *a, **k)))
+    cli._save_json([rated("low")], str(output))
+    assert output.read_text().startswith("[")
+    assert [p.name for p in tmp_path.iterdir()] == ["results.json"]
+
+
+def test_a_missing_folder_is_reported_by_the_name_the_user_gave(tmp_path):
+    with pytest.raises(OSError) as error:
+        cli._save_json([rated("low")], str(tmp_path / "no" / "x.json"))
+    assert ".part" not in str(error.value)

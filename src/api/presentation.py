@@ -293,7 +293,7 @@ def not_checked(device: dict) -> list[dict]:
     password = device.get("password_check") or ""
     listed = {v.get("port") for v in vulns if _kind(v) in PASSWORD_GAPS}
     # A finding already explains its port, so skip a line with nothing else.
-    ports = {int(p) for p in re.findall(r" port (\d+): (?:NOT|\d+ of)", password)}
+    ports = {int(p) for p in re.findall(r" port (\d+): (?:NOT|\d+ of|a default)", password)}
     if "skipped" in password or "not run" in password:
         if not listed:
             gaps.append(_status_line(password))

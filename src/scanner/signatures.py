@@ -165,7 +165,7 @@ HOSTNAME_PATTERNS: dict[str, tuple[DeviceType, float]] = {
 
     # Smart Home Hubs
     # "GitHub", "DockerHub" and "EventHub" are not devices.
-    r"(?<!git )(?<!docker )(?<!event )hub(v\d)?|"
+    r"(?<!\bgit )(?<!\bdocker )(?<!\bevent )hub(v\d)?|"
     r"bridge|smart[-_ ]?things|hue[-_ ]?bridge|hubitat": (DeviceType.SMART_HOME_HUB, 0.7),
 
     # Media Players
