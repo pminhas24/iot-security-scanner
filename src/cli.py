@@ -9,8 +9,8 @@ Orchestrates the full scan pipeline:
   5. Database storage                        (--save-db)
   6. Web dashboard                           (--web / -w)
 
-All original network_discovery.py CLI flags are preserved for
-backward compatibility.
+Started without any argument, for example with a double-click, it opens the
+dashboard instead (see launcher.py).
 """
 
 import argparse
@@ -20,6 +20,7 @@ import sys
 import time
 from typing import TYPE_CHECKING, Callable, Optional
 
+import app_paths
 from scanner.network_discovery import (
     NetworkDiscovery,
     SWEEP_WORKERS,
@@ -41,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="IoT Security Scanner - Discover, scan, and assess IoT devices",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""\
+Without any option, the dashboard opens in your browser.
+
 Examples:
   %(prog)s -r 192.168.1.0/24                    # Host discovery only
   %(prog)s -r 192.168.1.0/24 -p                 # Discovery + port scan
@@ -153,8 +156,8 @@ Examples:
     )
     phase5.add_argument(
         "--db-path",
-        default="iot_scanner.db",
-        help="SQLite database file path (default: iot_scanner.db)",
+        default=str(app_paths.database_file()),
+        help="SQLite database file path (default: %(default)s)",
     )
     phase5.add_argument("--db-host", default="localhost", help="PostgreSQL host")
     phase5.add_argument("--db-port", type=int, default=5432, help="PostgreSQL port")
@@ -190,7 +193,11 @@ Examples:
 
 
 def main() -> None:
-    """Main entry point for the IoT Security Scanner CLI."""
+    """Main entry point: the dashboard without arguments, or else the CLI."""
+    if len(sys.argv) == 1:
+        import launcher
+        sys.exit(launcher.run())
+
     parser = build_parser()
     args = parser.parse_args()
     try:
@@ -227,8 +234,6 @@ def main() -> None:
             app.run(host=args.web_host, port=args.web_port, debug=False)
         except ImportError as e:
             print(f"Error: the web dashboard could not start: {e}")
-            if getattr(sys, "frozen", False):
-                print("The standalone program does not include it.")
             sys.exit(1)
         return
 
@@ -359,7 +364,7 @@ def main() -> None:
                 from database.db_manager import DatabaseManager
 
                 db_config = _build_db_config(args)
-                print(f"\n[*] Saving results to {args.db_type} database...")
+                print(f"\n[*] Saving results to {args.db_path}...")
                 with DatabaseManager(**db_config) as db:
                     db.initialize_schema()
                     network_range = args.range or nd.get_network_range()
@@ -602,6 +607,8 @@ def _save_json(
 def _build_db_config(args) -> dict:
     """Build database configuration dict from CLI args."""
     if args.db_type == "sqlite":
+        if args.db_path == str(app_paths.database_file()):
+            app_paths.database_file().parent.mkdir(parents=True, exist_ok=True)
         return {
             "db_type": "sqlite",
             "db_path": args.db_path,

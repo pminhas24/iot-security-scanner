@@ -11,6 +11,7 @@ import pytest
 
 from api import presentation
 from api.app import create_app
+from file_lock import FileLock
 from database.db_manager import DatabaseManager
 from scanner.models import (
     DeviceFingerprint, DeviceScanResult, DeviceType, PortInfo, PortScanResult,
@@ -288,7 +289,10 @@ def _scan_row(path: str, finish: str) -> None:
 def test_no_results_says_why(dashboard, finish, expected):
     client, path = dashboard
     _scan_row(path, finish)
+    lock = FileLock(Path(f"{path}.scan-lock"))
+    assert lock.acquire()  # held while a scan is running
     text = _text(client, "/")
+    lock.release()
     assert expected in text
     assert "No scan yet" not in text
 

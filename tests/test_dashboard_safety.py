@@ -161,7 +161,7 @@ def test_post_rejects_a_foreign_origin(client, no_scan, path, origin):
 ])
 def test_post_accepts_same_origin_json(client, headers):
     port = "5000" if "Host" in headers else "80"
-    r = client.post("/api/settings", json={"subnet": "x"}, headers=headers,
+    r = client.post("/api/settings", json={"subnet": "10.0.0.0/24"}, headers=headers,
                     environ_overrides={"SERVER_PORT": port})
     assert r.status_code == 200
 
@@ -259,6 +259,7 @@ def login_attempts(monkeypatch):
 def _scan(client, scan_type: str) -> dict:
     r = client.post("/api/scan/start", json={
         "scan_type": scan_type, "network_range": f"{TARGET}/32",
+        "confirmed_range": f"{TARGET}/32",
     })
     assert r.status_code == 200
     deadline = time.time() + 15
@@ -349,7 +350,15 @@ def test_dry_run_setting_says_what_it_holds_back(client):
     """Worded to be true whether the box is ticked or not."""
     page = " ".join(client.get("/").get_data(as_text=True).split())
     assert ("Recommended. While this is on, no passwords are tried and no CVEs "
-            "are looked up.") in page
+            "are looked up. If you turn it off,") in page
+
+
+def test_the_question_before_a_scan_warns_about_passwords(client):
+    page = " ".join(client.get("/").get_data(as_text=True).split())
+    warning = re.search(r'<p id="confirm-passwords"([^>]*)>(.*?)</p>', page)
+    assert "hidden" in warning.group(1)
+    assert "try default passwords on every device it finds" in warning.group(2)
+    assert "at most 3 wrong tries per device" in warning.group(2)
 
 
 # ---------------------------------------------------------------------------
@@ -363,7 +372,7 @@ NODE = shutil.which("node")
 APP_JS_HARNESS = """
 const fs = require('fs'), vm = require('vm');
 const { settings, answer } = JSON.parse(process.argv[2]);
-const elements = {}, asked = [], posts = [];
+const elements = {}, asked = [], posts = [], bodies = [];
 function element(id) {
   const classes = new Set(['hidden']);
   return elements[id] ??= {
@@ -381,12 +390,13 @@ function element(id) {
   };
 }
 const context = {
-  document: { getElementById: element, querySelectorAll: () => [] },
-  window: {}, console, alert() {},
-  confirm(text) { asked.push(text); return answer; },
+  document: {
+    getElementById: id => id === 'detected-network' ? null : element(id),
+    querySelectorAll: () => [] },
+  window: {}, console,
   EventSource: function () { this.addEventListener = () => {}; },
   fetch: async (url, options) => {
-    if (options) posts.push(url);
+    if (options) { posts.push(url); bodies.push(JSON.parse(options.body)); }
     return { ok: true, status: 200, json: async () => url === '/api/settings' ? settings : {} };
   },
 };
@@ -404,17 +414,31 @@ const warningHidden = () =>
   const afterDryRunFlipped = warningHidden();
   context.startScan();
   await settle();
-  console.log(JSON.stringify({ asked, posts, onLoad, afterDryRunFlipped }));
+  const shown = id => !element(id).classList.contains('hidden');
+  if (shown('scan-confirm')) {
+    asked.push({ range: element('confirm-range').textContent,
+                 passwords: shown('confirm-passwords'), owner: shown('confirm-owner') });
+    // The browser itself would refuse to send the form without the tick.
+    context.confirmScan({ preventDefault() {} });
+    await settle();
+    if (element('confirm-box').required && posts.length) throw new Error('no tick');
+    element('confirm-box').checked = true;
+    if (answer) context.confirmScan({ preventDefault() {} }); else context.cancelScan();
+    await settle();
+  }
+  console.log(JSON.stringify({ asked, posts, bodies, onLoad, afterDryRunFlipped }));
 })();
 """
 
 
-def _run_app_js(tmp_path: Path, depth: str, dry_run: bool, answer: bool) -> dict:
+def _run_app_js(tmp_path: Path, depth: str, dry_run: bool, answer: bool,
+                confirmed: tuple = ()) -> dict:
     harness = tmp_path / "harness.js"
     harness.write_text(APP_JS_HARNESS, encoding="utf-8")
     script = ROOT / "src" / "frontend" / "static" / "app.js"
     state = {"answer": answer, "settings": {
         "subnet": "10.0.0.0/24", "scan_depth": depth, "dry_run": dry_run,
+        "confirmed_ranges": confirmed,
     }}
     done = subprocess.run(
         [NODE, str(harness), json.dumps(state), str(script)],
@@ -434,9 +458,26 @@ needs_node = pytest.mark.skipif(
 ])
 def test_scan_that_tries_passwords_asks_first(tmp_path, answer, posts):
     result = _run_app_js(tmp_path, "full", False, answer)
-    assert len(result["asked"]) == 1
-    assert "default passwords on every device" in result["asked"][0]
+    assert result["asked"] == [
+        {"range": "10.0.0.0/24", "passwords": True, "owner": True}]
     assert result["posts"] == posts
+    assert [b["confirmed_range"] for b in result["bodies"]] == ["10.0.0.0/24"] * answer
+
+
+@needs_node
+def test_passwords_are_asked_about_even_on_a_confirmed_network(tmp_path):
+    result = _run_app_js(tmp_path, "full", False, False, ("10.0.0.0/24",))
+    assert result["asked"] == [
+        {"range": "10.0.0.0/24", "passwords": True, "owner": False}]
+
+
+@needs_node
+@pytest.mark.parametrize("answer", [True, False])
+def test_a_new_network_is_asked_about_even_in_a_dry_run(tmp_path, answer):
+    result = _run_app_js(tmp_path, "full", True, answer, ("10.0.1.0/24",))
+    assert result["asked"] == [
+        {"range": "10.0.0.0/24", "passwords": False, "owner": True}]
+    assert len(result["posts"]) == answer
 
 
 @needs_node
@@ -446,7 +487,7 @@ def test_scan_that_tries_passwords_asks_first(tmp_path, answer, posts):
 def test_scan_that_tries_no_passwords_starts_without_asking(
     tmp_path, depth, dry_run
 ):
-    result = _run_app_js(tmp_path, depth, dry_run, False)
+    result = _run_app_js(tmp_path, depth, dry_run, False, ("10.0.0.0/24",))
     assert result["asked"] == []
     assert result["posts"] == ["/api/scan/start"]
 

@@ -66,6 +66,11 @@ jobs:
       - name: Fast no-Python proxy (scripts/smoke_test_no_python.ps1, dry run against 127.0.0.1)
         run: .\scripts\smoke_test_no_python.ps1
 
+      - name: Start it without arguments and check the dashboard (no scan)
+        run: |
+          python .github\ci\check_dashboard_exe.py dist\iot-scanner.exe
+          if ($LASTEXITCODE -ne 0) { throw "the dashboard check failed" }
+
       - name: Fingerprint a mock device and report CVEs from a mock NVD
         run: |
           # Point the NVD host name at this runner, so the exe's request can

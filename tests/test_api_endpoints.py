@@ -19,7 +19,7 @@ if 'scanner' not in sys.modules:
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
     from api.app import create_app
-    app = create_app({"db_type": "sqlite", "db_path": ":memory:"})
+    app = create_app({"db_type": "sqlite", "db_path": str(tmp_path / "d.db")})
     app.config["TESTING"] = True
     with app.test_client() as c:
         yield c
@@ -183,7 +183,9 @@ def _start_scan_and_wait(client, captured, key):
     """
     import time
 
-    r = client.post("/api/scan/start", json={"scan_type": "full"})
+    r = client.post("/api/scan/start", json={
+        "scan_type": "full", "network_range": "192.168.1.0/24",
+        "confirmed_range": "192.168.1.0/24"})
     assert r.status_code == 200
 
     deadline = time.time() + 5

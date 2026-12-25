@@ -343,7 +343,8 @@ def dashboard(tmp_path, monkeypatch):
 
 def dashboard_scan(client, scan_type: str = "full") -> None:
     assert client.post("/api/scan/start", json={
-        "network_range": "10.0.0.0/24", "scan_type": scan_type}).status_code == 200
+        "network_range": "10.0.0.0/24", "confirmed_range": "10.0.0.0/24",
+        "scan_type": scan_type}).status_code == 200
     deadline = time.time() + 15
     while client.get("/api/scan/status").get_json()["running"]:
         assert time.time() < deadline

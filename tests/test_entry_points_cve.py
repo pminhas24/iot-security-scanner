@@ -326,6 +326,7 @@ def test_dashboard_scan_fingerprints_and_reports_a_cve(
 
         started = client.post("/api/scan/start", json={
             "network_range": f"{TARGET}/32", "scan_type": "full",
+            "confirmed_range": f"{TARGET}/32",
         })
         assert started.status_code == 200
 

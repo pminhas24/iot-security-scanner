@@ -334,6 +334,7 @@ def report(
     devices: list[dict],
     scan_history: list[dict],
     shown_scan: Optional[dict] = None,
+    newer_scan: Optional[dict] = None,
 ) -> dict:
     """
     The opening summary.
@@ -343,6 +344,7 @@ def report(
         scan_history: The latest scans.
         shown_scan: The latest scan that finished. It can be older than
             everything in scan_history.
+        newer_scan: A running scan, or a later one that failed.
 
     Returns a dict with:
         state: "results", or why there are none: "none" (never scanned),
@@ -353,8 +355,8 @@ def report(
         notes: further sentences for that state.
     """
     latest = max(scan_history, key=lambda s: s["scan_id"], default=None)
-    scan = shown_scan or latest
-    newer = latest if latest and latest["scan_id"] != scan["scan_id"] else None
+    scan = shown_scan or newer_scan or latest
+    newer = newer_scan if shown_scan else None
     if not devices:
         state = "none"
         if scan:

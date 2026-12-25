@@ -39,7 +39,8 @@ function element(id) {
   };
 }
 const context = {
-  document: { getElementById: element, querySelectorAll: () => [] },
+  document: { getElementById: id => id === 'detected-network' ? null : element(id),
+              querySelectorAll: () => [] },
   window: {}, console,
   fetch: async (url, options) => {
     if (!options) {

@@ -3,7 +3,7 @@
 {% block title %}Network report | IoT Scanner{% endblock %}
 
 {% block content %}
-{% set summary = report(devices, scan_history, shown_scan) %}
+{% set summary = report(devices, scan_history, shown_scan, newer_scan) %}
 {% set scan = summary.scan %}
 
 {% set newer = summary.newer %}
@@ -31,8 +31,8 @@
   </p>
   <h2>Run your first scan</h2>
   <ol class="steps">
-    <li>Open <strong>Settings</strong> at the top of the page and check that the subnet is your own network. It is filled in for you when it can be detected.</li>
-    <li>Press <strong>Scan My Network</strong>. Keep this page open to follow its progress.</li>
+    <li>Check that this is your own network: <strong id="detected-network" class="mono">looking...</strong> You can change it in <strong>Settings</strong> at the top of the page.</li>
+    <li>Press <strong>Scan My Network</strong> and confirm that you own this network or have permission to scan it. Keep this page open to follow the progress.</li>
     <li>When it finishes, your devices are listed here, the ones that need attention first.</li>
   </ol>
   <p class="aside">

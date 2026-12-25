@@ -8,16 +8,15 @@ SQLite (default, zero-config) and PostgreSQL backends.
 import logging
 import os
 import sqlite3
-from typing import Collection, Optional
+from typing import Optional
 
 from scanner.models import DeviceScanResult
 
 logger = logging.getLogger(__name__)
 
 
-# A running scan gives a sign of life every few seconds (see api.app). After
-# this long without one, the program that ran it is gone.
-DEAD_AFTER_SECONDS = 60
+# A scan's place in time: when it ended, or was saved in one go.
+ENDED = "COALESCE(s.finished_at, s.scan_timestamp) DESC, s.scan_id DESC"
 
 
 class DatabaseError(Exception):
@@ -51,8 +50,7 @@ class DatabaseManager:
         status          TEXT DEFAULT 'completed',
         progress        TEXT DEFAULT '',
         started_at      TEXT DEFAULT (datetime('now')),
-        finished_at     TEXT,
-        heartbeat_at    TEXT
+        finished_at     TEXT
     );
 
     CREATE TABLE IF NOT EXISTS devices (
@@ -222,17 +220,14 @@ class DatabaseManager:
         Before v0.1.1 "low" can mean "checked" or "a check failed or never
         ran": the two were not told apart, so neither is trusted.
         """
-        have = {row[1] for table in ("devices", "scans")
-                for row in cursor.execute(f"PRAGMA table_info({table})")}
-        if {"cve_check", "heartbeat_at"} <= have:
+        have = {row[1] for row in cursor.execute("PRAGMA table_info(devices)")}
+        if "cve_check" in have:
             return
         try:
             # One transaction: another worker may be opening it as well.
             cursor.execute("BEGIN IMMEDIATE")
-            have = {row[1] for table in ("devices", "scans")
-                    for row in cursor.execute(f"PRAGMA table_info({table})")}
-            if "heartbeat_at" not in have:
-                cursor.execute("ALTER TABLE scans ADD COLUMN heartbeat_at TEXT")
+            have = {row[1] for row in
+                    cursor.execute("PRAGMA table_info(devices)")}
             if "not_assessed_reason" not in have:
                 cursor.execute("ALTER TABLE devices ADD COLUMN "
                                "not_assessed_reason TEXT DEFAULT ''")
@@ -363,9 +358,8 @@ class DatabaseManager:
             if self.db_type == "sqlite":
                 cursor.execute(
                     """INSERT INTO scans (network_range, scan_type, status,
-                       progress, started_at, heartbeat_at)
-                       VALUES (?, ?, 'running', ?, datetime('now'),
-                               datetime('now'))""",
+                       progress, started_at)
+                       VALUES (?, ?, 'running', ?, datetime('now'))""",
                     (network_range, scan_type, progress),
                 )
                 scan_id = cursor.lastrowid
@@ -386,72 +380,16 @@ class DatabaseManager:
                 self._conn.rollback()
             raise DatabaseError(f"Failed to create scan: {e}")
 
-    def create_scan_if_idle(
-        self, network_range: str, scan_type: str
-    ) -> Optional[int]:
+    def fail_dead_scans(self) -> None:
         """
-        Create a running scan unless there is one already.
+        Mark every scan that says "running" as failed.
 
-        The check and the insert are one step, so two scans can never run
-        side by side and try passwords on the same devices.
-
-        Returns:
-            scan_id, or None if a scan is running.
+        Only for a caller that holds the scan lock (see api.app): it proves
+        that the program which ran them is gone.
         """
-        if self._conn is None:
-            raise DatabaseError("Not connected to database")
-        try:
-            # Takes the write lock before looking.
-            self._conn.execute("BEGIN IMMEDIATE")
-            if self.get_active_scan():
-                self._conn.rollback()
-                return None
-            return self.create_scan(network_range, scan_type)
-        except sqlite3.Error as e:
-            self._conn.rollback()
-            raise DatabaseError(f"Failed to create scan: {e}")
-
-    def touch_scan(self, scan_id: int) -> bool:
-        """
-        Record that a running scan is still alive.
-
-        Returns:
-            False if the scan is no longer marked as running, because it was
-            written off. It must then stop: another one may have started.
-        """
-        if self._conn is None:
-            raise DatabaseError("Not connected to database")
-        try:
-            cursor = self._conn.execute(
-                "UPDATE scans SET heartbeat_at = datetime('now') "
-                "WHERE scan_id = ? AND status = 'running'", (scan_id,))
-            self._conn.commit()
-            return cursor.rowcount > 0
-        except sqlite3.Error as e:
-            self._conn.rollback()
-            raise DatabaseError(f"Failed to update the scan: {e}")
-
-    def fail_dead_scans(self, alive: Collection[int] = ()) -> None:
-        """
-        Mark scans as failed that say "running" but stopped giving a sign of
-        life, because the program was closed or crashed.
-
-        Args:
-            alive: Scans this process is running itself. They are kept, even
-                if the computer slept for longer than the limit.
-        """
-        if self._conn is None:
-            raise DatabaseError("Not connected to database")
-        # A time in the future means that the clock was set back.
-        limit = f"{DEAD_AFTER_SECONDS} seconds"
-        rows = self._conn.execute(
-            """SELECT scan_id FROM scans WHERE status = 'running'
-               AND COALESCE(heartbeat_at, started_at, '') NOT BETWEEN
-                   datetime('now', ?) AND datetime('now', ?)""",
-            (f"-{limit}", f"+{limit}")).fetchall()
-        for scan_id in {row[0] for row in rows} - set(alive):
-            self.fail_scan(scan_id, "the scanner was stopped before this "
-                                    "scan finished")
+        while scan := self.get_active_scan():
+            self.fail_scan(scan["scan_id"], "the scanner was stopped before "
+                                            "this scan finished")
 
     def update_scan_progress(self, scan_id: int, progress: str) -> None:
         """Update the progress message of a running scan."""
@@ -462,8 +400,7 @@ class DatabaseManager:
         try:
             cursor = self._conn.cursor()
             cursor.execute(
-                f"UPDATE scans SET progress = {placeholder}, "
-                f"heartbeat_at = datetime('now') "
+                f"UPDATE scans SET progress = {placeholder} "
                 f"WHERE scan_id = {placeholder}",
                 (progress, scan_id),
             )
@@ -586,7 +523,7 @@ class DatabaseManager:
         """
         Return the live scan state for the status endpoint and SSE stream.
 
-        Defaults to the most recent scan. Defensive: returns an idle state
+        Defaults to the running scan, or else the most recent one. Defensive: returns an idle state
         if the scans table does not exist yet (fresh database), so status
         reads never 500.
 
@@ -611,7 +548,8 @@ class DatabaseManager:
             cursor = self._conn.cursor()
             if scan_id is None:
                 cursor.execute(
-                    "SELECT * FROM scans ORDER BY scan_id DESC LIMIT 1"
+                    f"SELECT * FROM scans s "
+                    f"ORDER BY status = 'running' DESC, {ENDED} LIMIT 1"
                 )
             else:
                 cursor.execute(
@@ -826,14 +764,40 @@ class DatabaseManager:
     # Query Methods
     # -------------------------------------------------------------------
 
+    # Each device's most recent record.
+    LATEST_DEVICES = f"""
+        SELECT device_id FROM (
+            SELECT d2.device_id, ROW_NUMBER() OVER (
+                PARTITION BY d2.ip_address ORDER BY {ENDED}) AS place
+            FROM devices d2 JOIN scans s ON s.scan_id = d2.scan_id)
+        WHERE place = 1"""
+
     def get_latest_scan(self) -> Optional[dict]:
         """The latest scan that finished, whose results are shown."""
         if self._conn is None:
             raise DatabaseError("Not connected to database")
         row = self._conn.execute(
-            "SELECT * FROM scans WHERE status = 'completed' "
-            "ORDER BY scan_id DESC LIMIT 1").fetchone()
+            f"SELECT * FROM scans s WHERE status = 'completed' "
+            f"ORDER BY {ENDED} LIMIT 1").fetchone()
         return dict(row) if row else None
+
+    def get_unfinished_scan(self) -> Optional[dict]:
+        """The running scan, or a failed one that is later than all others."""
+        if active := self.get_active_scan():
+            return active
+        row = self._conn.execute(
+            f"SELECT * FROM scans s ORDER BY {ENDED} LIMIT 1").fetchone()
+        return dict(row) if row and row["status"] == "failed" else None
+
+    def get_not_assessed(self) -> list[dict]:
+        """Devices whose latest scan cannot say whether they are safe."""
+        if self._conn is None:
+            raise DatabaseError("Not connected to database")
+        return [dict(row) for row in self._conn.execute(
+            f"""SELECT ip_address, hostname, not_assessed_reason AS reason
+                FROM devices WHERE risk_level = 'not_assessed'
+                AND device_id IN ({self.LATEST_DEVICES})
+                ORDER BY ip_address""")]
 
     def get_all_devices(self, scan_id: Optional[int] = None) -> list[dict]:
         """
@@ -914,7 +878,7 @@ class DatabaseManager:
             f"""SELECT d.* FROM devices d
                 JOIN scans s ON d.scan_id = s.scan_id
                 WHERE d.ip_address = {placeholder}
-                ORDER BY s.scan_id DESC LIMIT 1""",
+                ORDER BY {ENDED} LIMIT 1""",
             (ip_address,),
         )
         row = cursor.fetchone()
@@ -983,9 +947,7 @@ class DatabaseManager:
             query += f" AND v.device_id = {placeholder}"
             params.append(device_id)
         elif not history:
-            query += (" AND d.device_id IN (SELECT device_id FROM devices d2 "
-                      "WHERE d2.scan_id = (SELECT MAX(scan_id) FROM devices d3 "
-                      "WHERE d3.ip_address = d2.ip_address))")
+            query += f" AND d.device_id IN ({self.LATEST_DEVICES})"
 
         query += " ORDER BY v.severity, d.ip_address"
 

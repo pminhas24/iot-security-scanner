@@ -1,5 +1,8 @@
 """
 Suite-wide guard: no test may touch the network or this computer's ARP table.
+
+Tests marked "loopback" may use real sockets on 127.0.0.1, to start the
+dashboard and talk to it.
 """
 
 import socket
@@ -21,6 +24,25 @@ def no_real_network(request, monkeypatch):
     checked again when the test ends.
     """
     attempts: list[str] = []
+    if "loopback" in request.keywords:
+        class LoopbackSocket(socket.socket):
+            def _check(self, address: tuple) -> None:
+                if address[0] != "127.0.0.1":
+                    attempts.append(f"address {address}")
+                    raise RealSocketError(f"{address} is not this computer")
+
+            def connect(self, address: tuple) -> None:
+                self._check(address)
+                super().connect(address)
+
+            def bind(self, address: tuple) -> None:
+                self._check(address)
+                super().bind(address)
+
+        monkeypatch.setattr(socket, "socket", LoopbackSocket)
+        yield attempts
+        assert attempts == [], "this test left this computer"
+        return
 
     class GuardedSocket(socket.socket):
         def __init__(self, *args: object, **kwargs: object) -> None:

@@ -283,6 +283,8 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 
 A standalone `iot-scanner.exe` is published on the [Releases page](https://github.com/pminhas24/iot-security-scanner/releases). It is the scan-only command-line tool: everything in [Usage](#usage) except the web dashboard (`--web`) and the PostgreSQL option.
 
+**Changed in v0.2.0:** started without any option, for example with a double-click, the program opens the dashboard in your browser. Before, it searched your network from the command line; use `-r` with your range for that. With any option it works as before. The exe keeps its results and settings in `%LOCALAPPDATA%\IoTScanner`, also for `--save-db` without `--db-path`.
+
 1. Download `iot-scanner.exe` and `iot-scanner.exe.sha256` from the latest release.
 2. Verify the download in PowerShell — the two hashes must match:
    ```powershell

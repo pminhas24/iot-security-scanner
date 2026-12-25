@@ -5,10 +5,13 @@ and shows current findings with believable names (#55).
 
 import json
 import threading
+import time
+from pathlib import Path
 
 import pytest
 
 from api import app as app_module
+from file_lock import FileLock
 from api.app import create_app
 from database.db_manager import DatabaseManager
 from scanner.device_fingerprinting import DeviceFingerprinter
@@ -44,6 +47,15 @@ def join_scans() -> None:
         thread.join(10)
 
 
+@pytest.fixture
+def alive(path, db):
+    """Some process is running a scan."""
+    lock = FileLock(Path(path + ".scan-lock"))
+    assert lock.acquire()
+    yield lock
+    lock.release()
+
+
 def result(ip: str = IP, *findings: str) -> DeviceScanResult:
     return DeviceScanResult(
         DiscoveredDevice(ip),
@@ -54,13 +66,6 @@ def result(ip: str = IP, *findings: str) -> DeviceScanResult:
                              for f in findings]))
 
 
-def age(db: DatabaseManager, scan_id: int, offset: str = "-10 minutes") -> None:
-    """Pretend the scan last gave a sign of life this long ago."""
-    db._conn.execute("UPDATE scans SET heartbeat_at = datetime('now', ?) "
-                     "WHERE scan_id = ?", (offset, scan_id))
-    db._conn.commit()
-
-
 def page(client, url: str = "/") -> str:
     return " ".join(client.get(url).get_data(as_text=True).split())
 
@@ -69,9 +74,11 @@ def page(client, url: str = "/") -> str:
 
 @pytest.mark.parametrize("finish, says", [
     (lambda db, scan: None, "A new scan is running"),
+    (lambda db, scan: db.save_scan("10.0.0.0/24", "full", [result(IP, "open_telnet")]),
+     "A new scan is running"),   # saved on the command line meanwhile
     (lambda db, scan: db.fail_scan(scan, "cable unplugged"), "did not finish"),
 ])
-def test_a_later_scan_does_not_hide_the_last_results(db, client, finish, says):
+def test_a_later_scan_does_not_hide_the_last_results(db, alive, client, finish, says):
     db.save_scan("192.168.1.0/24", "full", [result(IP, "open_telnet")])
     finish(db, db.create_scan("192.168.1.0/24", "full"))
     text = page(client)
@@ -105,7 +112,7 @@ def test_a_good_scan_ends_the_failure_notice(db, client):
 def start(client) -> int:
     return client.post("/api/scan/start", json={
         "scan_type": "discovery", "network_range": "192.168.1.0/30",
-        "confirmed": True}).status_code
+        "confirmed_range": "192.168.1.0/30"}).status_code
 
 
 @pytest.fixture
@@ -114,90 +121,76 @@ def no_scan(monkeypatch):
     monkeypatch.setattr(NetworkDiscovery, "discover_hosts", lambda *_a, **_kw: [])
 
 
-@pytest.mark.parametrize("offset", ["-10 minutes", "+3 hours"])
-def test_a_killed_scan_is_failed_and_does_not_block(db, no_scan, client, offset):
-    """The later time is a computer clock that was set back."""
-    killed = db.create_scan("192.168.1.0/24", "full")
-    age(db, killed, offset)
+def test_a_killed_scan_is_failed_and_does_not_block(db, no_scan, client):
+    db.create_scan("192.168.1.0/24", "full")
     status = client.get("/api/scan/status").json
     assert not status["running"] and status["status"] == "failed"
     assert "stopped" in status["progress"]
     assert start(client) == 200
 
 
-def test_a_scan_that_is_alive_still_blocks(db, client):
+def test_a_scan_that_is_alive_is_never_written_off(db, path, alive, client):
+    """However long ago it started, and whichever process runs it."""
     db.create_scan("192.168.1.0/24", "full")
+    db._conn.execute("UPDATE scans SET started_at = '2020-01-01 00:00:00'")
+    db._conn.commit()
     assert start(client) == 409
+    assert client.get("/api/scan/status").json["running"]
+    alive.release()
+    assert client.get("/api/scan/status").json["status"] == "failed"
 
 
-def test_two_starts_at_the_same_moment_give_one_scan(path, db):
-    ids, gate = [], threading.Barrier(6)
+def test_a_scan_holds_the_lock_until_it_has_ended(monkeypatch, path, client):
+    states = []
 
-    def begin():
-        with DatabaseManager(db_path=path) as own:
-            gate.wait()
-            ids.append(own.create_scan_if_idle("192.168.1.0/24", "full"))
+    def discover(*_a, **_kw):
+        states.append(FileLock(Path(path + ".scan-lock")).acquire())
+        other = create_app({"db_path": path}).test_client()
+        states.append((start(other), other.get("/api/scan/status").json["running"]))
+        return []
 
-    threads = [threading.Thread(target=begin) for _ in range(6)]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-    assert len(ids) == 6 and len([i for i in ids if i]) == 1
+    monkeypatch.setattr(NetworkDiscovery, "discover_hosts", discover)
+    assert start(client) == 200
+    join_scans()
+    assert states == [False, (409, True)]
+    assert start(client) == 200
 
 
-def test_a_long_step_keeps_the_scan_alive(monkeypatch, db, client):
-    """One device can take minutes; the sign of life does not depend on it."""
-    monkeypatch.setattr(app_module, "HEARTBEAT_SECONDS", 0.02)
-    let_go, beating = threading.Event(), threading.Event()
-    touch = DatabaseManager.touch_scan
-
-    def seen(self, scan_id):
-        beating.set()
-        return touch(self, scan_id)
-
-    monkeypatch.setattr(DatabaseManager, "touch_scan", seen)
+def test_two_starts_at_the_same_moment_give_one_scan(monkeypatch, path, client):
+    let_go, gate, replies = threading.Event(), threading.Barrier(5), []
     monkeypatch.setattr(NetworkDiscovery, "discover_hosts",
                         lambda *_a, **_kw: let_go.wait(10) and [] or [])
-    assert start(client) == 200
-    scan = client.get("/api/scan/status").json["scan_id"]
-    age(db, scan)
-    beating.clear()
-    assert beating.wait(5) and beating.clear() is None and beating.wait(5)
-    assert client.get("/api/scan/status").json["running"]
+
+    def begin():
+        own = create_app({"db_path": path}).test_client()
+        gate.wait()
+        replies.append(start(own))
+
+    threads = [threading.Thread(target=begin) for _ in range(5)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
     let_go.set()
+    assert sorted(replies) == [200, 409, 409, 409, 409]
 
 
-def test_a_scan_written_off_elsewhere_stops_before_the_next_device(
-        monkeypatch, path, client):
-    """Otherwise two scans could both try passwords on one device."""
-    from scanner.port_scanner import PortScanner
-    scanned = []
-
-    def scan(self, ip, **_kw):
-        scanned.append(ip)
-        with DatabaseManager(db_path=path) as other:
-            other.fail_scan(other.get_active_scan()["scan_id"], "written off")
-        raise RuntimeError("not needed")
-
-    monkeypatch.setattr(NetworkDiscovery, "discover_hosts", lambda *_a, **_kw: [
-        DiscoveredDevice(IP), DiscoveredDevice("192.168.1.11")])
-    monkeypatch.setattr(PortScanner, "scan_device", scan)
-    client.post("/api/scan/start", json={
-        "scan_type": "full", "network_range": "192.168.1.0/24", "confirmed": True})
-    join_scans()
-    assert scanned == [IP]
-    assert client.get("/api/scan/status").json["progress"] == "Error: written off"
-
-
-def test_a_database_from_v0_1_1_gets_the_new_column(path):
-    with DatabaseManager(db_path=path) as old:
-        old.initialize_schema()
-        old._conn.execute("ALTER TABLE scans DROP COLUMN heartbeat_at")
-        old._conn.execute("INSERT INTO scans (network_range, scan_type, status, "
-                          "started_at) VALUES ('x', 'full', 'running', "
-                          "'2026-01-01 00:00:00')")
-        old._conn.commit()
-    client = create_app({"db_path": path}).test_client()
-    assert client.get("/api/scan/status").json["status"] == "failed"
+@pytest.mark.parametrize("later, status", [
+    (lambda db: db.save_scan("x", "full", []), "completed"),
+    (lambda db: db.fail_scan(db.create_scan("x", "full"), "e"), "failed"),
+])
+def test_everything_agrees_that_the_older_scan_is_running(
+        monkeypatch, db, alive, client, later, status):
+    """Otherwise the page follows a scan that the stream says is over."""
+    first = db.create_scan("192.168.1.0/24", "full")
+    later(db)
+    db._conn.execute("UPDATE scans SET scan_timestamp = datetime('now', '-9 seconds'),"
+                     " finished_at = datetime(finished_at, '-9 seconds')")
+    db._conn.commit()
+    assert client.get("/api/scan/status").json["scan_id"] == first
+    assert "data-scan-running" in page(client)
+    db.complete_scan(first, [result()])
+    alive.release()
+    assert client.get("/api/scan/status").json["scan_id"] == first
+    assert IP in page(client)  # the one that ended last
 
 
 # --- #52: the progress stream always ends --------------------------------------
@@ -216,7 +209,7 @@ def stream(client) -> str:
 @pytest.mark.parametrize("finish, status", [
     (lambda db, scan: db.fail_scan(scan, "early"), "failed"),
     (lambda db, scan: db.complete_scan(scan, []), "completed"),
-    (age, "failed"),
+    (lambda db, scan: None, "failed"),  # killed
 ])
 def test_the_stream_ends_when_the_scan_ended_before_it(db, client, finish, status):
     finish(db, db.create_scan("192.168.1.0/24", "full"))
@@ -235,7 +228,6 @@ def test_vulnerabilities_come_from_each_devices_latest_scan(db, client):
     other = "192.168.1.20"
     db.save_scan("x", "full", [result(IP, "fixed_since"), result(other, "still_there")])
     db.save_scan("x", "full", [result(IP, "current")])
-    db.create_scan("x", "full")
 
     def kinds(query: str = "") -> list[str]:
         reply = client.get(f"/api/vulnerabilities{query}").json
@@ -247,6 +239,25 @@ def test_vulnerabilities_come_from_each_devices_latest_scan(db, client):
     assert kinds("?severity=low") == []
     assert kinds("?history=1") == ["current", "fixed_since", "still_there"]
     assert kinds("?history=0") == ["current", "still_there"]
+
+
+def test_no_findings_is_not_presented_as_a_clean_result(db, client):
+    db.save_scan("x", "full", [result(IP, "found_before")])
+    db.save_scan("x", "discovery", [DeviceScanResult(DiscoveredDevice(IP))])
+    reply = client.get("/api/vulnerabilities").json
+    assert reply["count"] == 0
+    assert [d["ip_address"] for d in reply["not_assessed"]] == [IP]
+    assert reply["not_assessed"][0]["reason"]
+
+
+def test_a_stream_notices_that_the_browser_has_left(monkeypatch, db, alive, client):
+    """It has to send something for that, also when there is no news."""
+    monkeypatch.setattr(app_module, "KEEPALIVE_SECONDS", 0.05)
+    db.create_scan("x", "full")
+    chunks = client.get("/api/scan/stream").iter_encoded()
+    assert b"progress" in next(chunks)
+    begun = time.monotonic()
+    assert next(chunks).startswith(b":") and time.monotonic() - begun < 5
 
 
 class Reply:
@@ -262,6 +273,9 @@ class Reply:
     # Some devices send their error page with "200 OK".
     (200, "Not Found"), (200, "Error 404 Page"), (200, "Bad Request"),
     (200, "Access Denied Page"), (200, "Service Unavailable"),
+    (200, "Moved Permanently"), (401, "Authentication Required"),
+    (401, "Login Required"), (200, "Page Not Available"), (200, "Invalid Request"),
+    (200, "Request Rejected"), (200, "Session Expired"), (200, "Access Restricted"),
 ])
 def test_an_error_page_does_not_name_the_device(monkeypatch, status, title):
     monkeypatch.setattr("scanner.device_http.get", lambda *_a, **_kw: Reply(status, title))
@@ -269,9 +283,10 @@ def test_an_error_page_does_not_name_the_device(monkeypatch, status, title):
     assert not info.get("model") and not info.get("manufacturer")
 
 
-def test_real_names_are_still_used(monkeypatch):
+@pytest.mark.parametrize("status", [200, 401])
+def test_real_names_are_still_used(monkeypatch, status):
     monkeypatch.setattr("scanner.device_http.get",
-                        lambda *_a, **_kw: Reply(200, "NETGEAR R7000"))
+                        lambda *_a, **_kw: Reply(status, "NETGEAR R7000"))
     info = DeviceFingerprinter()._probe_http_headers(IP)
     assert (info["manufacturer"], info["model"]) == ("NETGEAR", "R7000")
     monkeypatch.setattr("scanner.device_http.get", lambda *_a, **_kw: Reply(
@@ -280,7 +295,7 @@ def test_real_names_are_still_used(monkeypatch):
     assert info["model"] == "TP-LINK WR841N" and "manufacturer" not in info
 
 
-def test_a_page_opened_during_a_scan_follows_it(db, client):
+def test_a_page_opened_during_a_scan_follows_it(db, alive, client):
     assert "data-scan-running" not in page(client)
     db.create_scan("x", "full")
     assert "data-scan-running" in page(client)

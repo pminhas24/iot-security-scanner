@@ -9,24 +9,26 @@ import json
 import logging
 import threading
 import time
-from typing import Optional
+from pathlib import Path
+from typing import TYPE_CHECKING, Optional
 from urllib.parse import urlsplit
 
 from flask import Flask, render_template, jsonify, request, abort, Response, stream_with_context
 from werkzeug.exceptions import HTTPException
 
 from api import host_guard, presentation
+from api.network_range import allowed_range
+from file_lock import FileLock
 from scanner.port_scanner import parse_ports
+
+if TYPE_CHECKING:
+    from database.db_manager import DatabaseManager
 
 logger = logging.getLogger(__name__)
 
-# How often a running scan gives a sign of life. Well below
-# database.db_manager.DEAD_AFTER_SECONDS, after which it is written off.
-HEARTBEAT_SECONDS = 10
-
-
-class ScanWrittenOff(Exception):
-    """This scan was marked as failed from outside while it was running."""
+# The progress stream says something at least this often, which is how the server
+# notices that the browser has left.
+KEEPALIVE_SECONDS = 5
 
 
 def create_app(
@@ -66,18 +68,38 @@ def create_app(
     # Scan state (running / progress / completed) lives in the database, not
     # in process memory, so it is shared across Gunicorn workers.
 
-    # Scans this process is running itself, which are therefore not dead.
-    own_scans: set[int] = set()
+    def scan_lock() -> FileLock:
+        """
+        Held for as long as a scan runs, so there is never more than one: two
+        could add up their password attempts on the same device. It is free
+        again as soon as the program that ran the scan ends.
+        """
+        return FileLock(Path(f"{app.config['DB_CONFIG']['db_path']}.scan-lock"))
+
+    def fail_dead_scans(db: "DatabaseManager") -> None:
+        """A scan that is marked as running without holding the lock is dead."""
+        if not db.get_active_scan():
+            return
+        lock = scan_lock()
+        if lock.acquire():
+            try:
+                db.fail_dead_scans()
+            finally:
+                lock.release()
 
     def get_db():
         """Get a DatabaseManager instance."""
         from database.db_manager import DatabaseManager
         db = DatabaseManager(**app.config["DB_CONFIG"])
-        db.connect()
-        # Creates the tables of a new database, which then reads as "no scan
-        # so far", and upgrades one from an older version.
-        db.initialize_schema()
-        db.fail_dead_scans(alive=own_scans)
+        try:
+            db.connect()
+            # Creates the tables of a new database, which then reads as "no
+            # scan so far", and upgrades one from an older version.
+            db.initialize_schema()
+            fail_dead_scans(db)
+        except Exception:
+            db.disconnect()
+            raise
         return db
 
     @app.before_request
@@ -129,6 +151,7 @@ def create_app(
             risk_summary = db.get_risk_summary()
             scan_history = db.get_scan_history(limit=5)
             shown_scan = db.get_latest_scan()
+            newer_scan = db.get_unfinished_scan()
             db.disconnect()
             return render_template(
                 "index.html",
@@ -136,8 +159,7 @@ def create_app(
                 risk_summary=risk_summary,
                 scan_history=scan_history,
                 shown_scan=shown_scan,
-                scan_running=any(
-                    s["status"] == "running" for s in scan_history),
+                newer_scan=newer_scan,
             )
         except Exception as e:
             logger.error(f"Dashboard error: {e}")
@@ -207,7 +229,8 @@ def create_app(
         GET /api/vulnerabilities - Findings from each device's latest scan.
 
         ?severity= filters them. ?history=1 adds those from earlier scans,
-        which may have been fixed since.
+        which may have been fixed since. "not_assessed" lists the devices for
+        which having no findings means nothing.
         """
         try:
             db = get_db()
@@ -215,10 +238,18 @@ def create_app(
             vulns = db.get_vulnerabilities(
                 severity=severity,
                 history=request.args.get("history") in ("1", "true"))
+            not_assessed = db.get_not_assessed()
             db.disconnect()
-            return jsonify({"vulnerabilities": vulns, "count": len(vulns)})
+            return jsonify({"vulnerabilities": vulns, "count": len(vulns),
+                            "not_assessed": not_assessed})
         except Exception as e:
             return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/ping")
+    def api_ping():
+        """GET /api/ping - Lets launcher.py recognise a running dashboard."""
+        return jsonify({"app": "iot-scanner",
+                        "instance": app.config.get("INSTANCE", "")})
 
     @app.route("/api/scan/status")
     def api_scan_status():
@@ -237,7 +268,12 @@ def create_app(
         POST /api/scan/start - Trigger a new scan.
 
         Request body (JSON):
-            network_range: optional CIDR range
+            network_range: optional CIDR range, detected if left out.
+                Only private ranges are accepted.
+            confirmed_range: the range the user has just said they own or
+                may scan. Needed once for each range; without it the answer
+                is 428 with needs_confirmation and the network_range to ask
+                about.
             scan_type: "discovery" | "quick" | "full" ("quick" never runs
                 password tests)
 
@@ -247,11 +283,41 @@ def create_app(
         Returns immediately; scan runs in background thread.
         """
         data = request.get_json(silent=True) or {}
-        network_range = data.get("network_range")
         scan_type = data.get("scan_type", "full")
+        network_range = data.get("network_range")
+        try:
+            if network_range in (None, ""):
+                from scanner.network_discovery import NetworkDiscovery
+                network_range = NetworkDiscovery().get_network_range()
+        except Exception as e:
+            logger.error(f"Could not detect the network: {e}")
+            return jsonify({"error": (
+                "Your network could not be detected. Check that this computer "
+                "is connected, or enter the range in Settings.")}), 400
+        try:
+            network_range = allowed_range(network_range)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
 
         from api import config as settings_config
         saved = settings_config.load()
+        if network_range not in saved["confirmed_ranges"]:
+            try:
+                confirmed = allowed_range(data.get("confirmed_range"))
+            except ValueError:
+                confirmed = None
+            if confirmed != network_range:
+                return jsonify({
+                    "error": (f"Confirm first that you own {network_range} or "
+                              f"have permission to scan it."),
+                    "needs_confirmation": True,
+                    "network_range": network_range,
+                }), 428
+            saved["confirmed_ranges"].append(network_range)
+            try:
+                settings_config.save(saved)
+            except OSError as e:  # they are asked again next time
+                logger.warning(f"Could not remember the confirmation: {e}")
         custom_ports = None
         raw_ports = str(saved.get("custom_ports") or "").strip()
         if raw_ports:
@@ -264,39 +330,30 @@ def create_app(
         dry_run = saved["dry_run"]
         enable_cve_lookup = bool(saved.get("enable_cve_lookup", True))
 
-        # Create the running scan row now so concurrent starts see it and
-        # the SSE stream can report progress from the database immediately.
+        # Longer than fail_dead_scans() holds it.
+        lock = scan_lock()
+        try:
+            if not lock.acquire(wait=1):
+                return jsonify({"error": "A scan is already running"}), 409
+        except OSError as e:
+            return jsonify({"error": f"The scan could not start: {e}"}), 500
+
+        # Create the running scan row now, so that the SSE stream can report
+        # progress from the database immediately.
         try:
             guard_db = get_db()
             try:
-                scan_id = guard_db.create_scan_if_idle(
-                    network_range or "auto-detect", scan_type)
+                guard_db.fail_dead_scans()
+                scan_id = guard_db.create_scan(network_range, scan_type)
             finally:
                 guard_db.disconnect()
         except Exception as e:
+            lock.release()
             return jsonify({"error": str(e)}), 500
-        if scan_id is None:
-            return jsonify({"error": "A scan is already running"}), 409
-        own_scans.add(scan_id)
-        finished = threading.Event()
-
-        def give_signs_of_life() -> None:
-            """Runs beside the scan, as one device can take minutes."""
-            from database.db_manager import DatabaseManager
-            while not finished.wait(HEARTBEAT_SECONDS):
-                try:
-                    with DatabaseManager(**app.config["DB_CONFIG"]) as own_db:
-                        own_db.touch_scan(scan_id)
-                except Exception as e:
-                    logger.warning(f"Could not record that the scan is alive: {e}")
 
         def run_scan():
             from database.db_manager import DatabaseManager
             db = DatabaseManager(**app.config["DB_CONFIG"])
-
-            def still_ours() -> None:
-                if not db.touch_scan(scan_id):
-                    raise ScanWrittenOff
 
             try:
                 db.connect()
@@ -348,7 +405,6 @@ def create_app(
                                   else "skipped (turned off in Settings)")
 
                     for i, device in enumerate(devices, 1):
-                        still_ours()
                         db.update_scan_progress(
                             scan_id,
                             f"Scanning device {i}/{total}: {device.ip_address}",
@@ -373,14 +429,8 @@ def create_app(
                 duration = time.time() - scan_start
                 db.update_scan_progress(scan_id, "Saving results...")
 
-                still_ours()
-                nr = network_range or nd.get_network_range()
-                db.complete_scan(
-                    scan_id, results, duration, network_range=nr
-                )
+                db.complete_scan(scan_id, results, duration)
 
-            except ScanWrittenOff:
-                logger.warning(f"Scan {scan_id} was written off; stopping it")
             except Exception as e:
                 logger.error(f"Background scan failed: {e}")
                 try:
@@ -388,17 +438,15 @@ def create_app(
                 except Exception as fe:
                     logger.error(f"Failed to record scan failure: {fe}")
             finally:
-                finished.set()
-                own_scans.discard(scan_id)
                 db.disconnect()
+                lock.release()
 
         threading.Thread(target=run_scan, name="scan", daemon=True).start()
-        threading.Thread(target=give_signs_of_life, daemon=True).start()
 
         return jsonify({
             "status": "started",
             "scan_type": scan_type,
-            "network_range": network_range or "auto-detect",
+            "network_range": network_range,
         })
 
     @app.route("/api/risk-summary")
@@ -430,6 +478,13 @@ def create_app(
             except ValueError as e:
                 return jsonify({"error": f"Custom ports: {e}"}), 400
         try:
+            if data.get("subnet"):
+                data["subnet"] = allowed_range(data["subnet"])
+        except ValueError as e:
+            return jsonify({"error": f"Subnet: {e}"}), 400
+        # Only confirming a scan can add to these.
+        data["confirmed_ranges"] = config.load()["confirmed_ranges"]
+        try:
             config.save(data)
         except Exception as e:
             logger.error(f"Failed to save settings: {e}")
@@ -441,7 +496,7 @@ def create_app(
         """GET /api/network/detect - Auto-detect local subnet."""
         try:
             from scanner.network_discovery import NetworkDiscovery
-            subnet = NetworkDiscovery().get_network_range()
+            subnet = allowed_range(NetworkDiscovery().get_network_range())
             return jsonify({"subnet": subnet})
         except Exception as e:
             return jsonify({"subnet": "", "error": str(e)})
@@ -459,9 +514,10 @@ def create_app(
             # autocommit so each poll sees the latest committed progress.
             db = get_db()
             last_progress = None
+            last_sent = time.monotonic()
             try:
                 while True:
-                    db.fail_dead_scans(alive=own_scans)
+                    fail_dead_scans(db)
                     state = db.get_scan_state()
                     progress = state["progress"]
                     running = state["running"]
@@ -469,6 +525,10 @@ def create_app(
                     if progress != last_progress:
                         yield f"data: {json.dumps({'progress': progress, 'running': running})}\n\n"
                         last_progress = progress
+                        last_sent = time.monotonic()
+                    elif time.monotonic() - last_sent >= KEEPALIVE_SECONDS:
+                        yield ": still here\n\n"
+                        last_sent = time.monotonic()
 
                     if not running:
                         done = json.dumps({"done": True, "status": state["status"]})

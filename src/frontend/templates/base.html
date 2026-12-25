@@ -65,7 +65,11 @@
           </label>
           <p id="dryrun-help" class="help">
             Recommended. While this is on, no passwords are tried and no CVEs
-            are looked up.
+            are looked up. If you turn it off, the scan checks more: it tries
+            well-known factory passwords on each device, with at most 3 wrong
+            tries per device, and compares the software it finds with a public
+            list of known flaws (CVEs) on the internet. A device may record
+            these tries, or refuse logins for a few minutes.
           </p>
         </div>
         <div class="field field-wide">
@@ -105,7 +109,35 @@
     </div>
   </div>
 
-  <main id="content" class="page" tabindex="-1"{% if scan_running %} data-scan-running{% endif %}>
+  <div class="page" aria-live="assertive">
+    <p id="scan-error" class="hidden warning"></p>
+  </div>
+
+  <!-- Asked before the first scan of a network, and before trying passwords -->
+  <section id="scan-confirm" class="hidden settings" aria-labelledby="scan-confirm-title" tabindex="-1">
+    <form onsubmit="confirmScan(event)" class="page">
+      <h2 id="scan-confirm-title">Scan this network?</h2>
+      <p class="lead">The scan checks every address in <strong id="confirm-range" class="mono"></strong>.</p>
+      <p class="help">Is this not your network? Cancel, and change it in Settings.</p>
+      <p id="confirm-passwords" class="hidden warning">
+        <strong>This scan will try default passwords on every device it finds,</strong>
+        with at most 3 wrong tries per device. To scan without trying passwords,
+        cancel and turn on Dry Run in Settings.
+      </p>
+      <div id="confirm-owner" class="field">
+        <label class="check">
+          <input id="confirm-box" type="checkbox" required autocomplete="off">
+          <span>I own this network, or I have permission to scan it.</span>
+        </label>
+      </div>
+      <p>
+        <button type="submit" class="button button-primary">Start Scan</button>
+        <button type="button" class="button" onclick="cancelScan()">Cancel</button>
+      </p>
+    </form>
+  </section>
+
+  <main id="content" class="page" tabindex="-1"{% if newer_scan and newer_scan.status == 'running' %} data-scan-running{% endif %}>
     {% block content %}{% endblock %}
   </main>
 

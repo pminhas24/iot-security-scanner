@@ -117,22 +117,84 @@ function saveSettings(e) {
   });
 }
 
-function startScan() {
-  fetch('/api/settings')
-    .then(r => r.json())
-    .then(settings => {
-      if (_triesPasswords(settings.scan_depth, settings.dry_run) && !confirm(
-        'This scan will try default passwords on every device it finds.\n\n' +
-        'Only continue on a network you own or have permission to test. ' +
-        'To scan without trying passwords, cancel and turn on Dry Run in Settings.'
-      )) {
-        return;
-      }
-      _requestScan({
-        scan_type: settings.scan_depth || 'full',
-        network_range: settings.subnet || null,
-      });
-    });
+function _show(id, visible) {
+  document.getElementById(id).classList.toggle('hidden', !visible);
+}
+
+function _showScanError(message) {
+  document.getElementById('scan-error').textContent = message;
+  _show('scan-error', !!message);
+}
+
+async function _getJson(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new Error('The scanner did not answer. Is it still running?');
+  }
+  const reply = await response.json().catch(() => ({}));
+  // 428 means "ask the user first" and carries what to ask.
+  if (!response.ok && response.status !== 428) {
+    throw new Error(reply.error || `The scanner answered with error ${response.status}.`);
+  }
+  return reply;
+}
+
+// The scan the user is being asked about.
+let _pendingScan = null;
+
+async function startScan() {
+  _showScanError('');
+  try {
+    const settings = await _getJson('/api/settings');
+    const range = settings.subnet || (await _getJson('/api/network/detect')).subnet;
+    const scan = {
+      scan_type: settings.scan_depth || 'full',
+      network_range: range || null,
+    };
+    const tries = _triesPasswords(settings.scan_depth, settings.dry_run);
+    const confirmed = (settings.confirmed_ranges || []).includes(range);
+    if (range && (tries || !confirmed)) {
+      _askFirst(scan, tries, !confirmed);
+    } else {
+      await _requestScan(scan, tries);
+    }
+  } catch (error) {
+    _showScanError(error.message);
+  }
+}
+
+function _askFirst(scan, tries, askOwner) {
+  _pendingScan = scan;
+  document.getElementById('confirm-range').textContent = scan.network_range;
+  _show('confirm-passwords', tries);
+  _show('confirm-owner', askOwner);
+  const box = document.getElementById('confirm-box');
+  box.checked = false;
+  box.required = askOwner;
+  _show('scan-confirm', true);
+  document.getElementById('scan-confirm').focus();
+}
+
+function cancelScan() {
+  _pendingScan = null;
+  _show('scan-confirm', false);
+  document.getElementById('scan-btn').focus();
+}
+
+async function confirmScan(event) {
+  event.preventDefault();
+  const scan = _pendingScan;
+  const box = document.getElementById('confirm-box');
+  if (!scan || (box.required && !box.checked)) return;
+  cancelScan();
+  if (box.required) scan.confirmed_range = scan.network_range;
+  try {
+    await _requestScan(scan, false);
+  } catch (error) {
+    _showScanError(error.message);
+  }
 }
 
 function _followScan() {
@@ -146,20 +208,26 @@ if (document.getElementById('content').dataset?.scanRunning !== undefined) {
   _followScan();
 }
 
-function _requestScan(body) {
-  fetch('/api/scan/start', {
+async function _requestScan(scan, tries) {
+  const reply = await _getJson('/api/scan/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-    .then(r => r.json())
-    .then(data => {
-      if (data.error) {
-        alert(data.error);
-        return;
-      }
-      _followScan();
-    });
+    body: JSON.stringify(scan),
+  });
+  if (reply.needs_confirmation) {
+    _askFirst({ ...scan, network_range: reply.network_range }, tries, true);
+  } else {
+    _followScan();
+  }
+}
+
+// The first page shows which network would be scanned.
+const _detected = document.getElementById('detected-network');
+if (_detected) {
+  _getJson('/api/settings')
+    .then(async s => s.subnet || (await _getJson('/api/network/detect')).subnet)
+    .catch(() => '')
+    .then(range => { _detected.textContent = range || 'not detected.'; });
 }
 
 function _connectSseStream() {

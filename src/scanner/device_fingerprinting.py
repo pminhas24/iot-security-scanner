@@ -33,7 +33,8 @@ logger = logging.getLogger(__name__)
 # Page titles that describe an error. Some devices send them with "200 OK".
 ERROR_TITLE = re.compile(
     r"\b(error|not found|forbidden|unauthori[sz]ed|denied|bad request|"
-    r"bad gateway|unavailable|not allowed|timed? ?out)\b"
+    r"bad gateway|unavailable|not a(llowed|vailable)|timed? ?out|required|invalid|"
+    r"rejected|expired|restricted|moved|redirect(ing|ed)?)\b"
     r"|^\W*[45]\d\d\b", re.IGNORECASE)
 
 
@@ -344,7 +345,8 @@ class DeviceFingerprinter:
                 title = title_match.group(1).strip()
                 info["title"] = title
                 # The title of an error page describes the error.
-                if (response.status_code < 400
+                # A login page (401) can still name the device.
+                if ((response.status_code < 400 or response.status_code == 401)
                         and not ERROR_TITLE.search(title)):
                     info.update(self._extract_model_from_title(title))
 
