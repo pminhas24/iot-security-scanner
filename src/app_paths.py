@@ -8,7 +8,10 @@ in Docker use the current folder or the paths they are given.
 
 import os
 import sys
+import tempfile
 from pathlib import Path
+
+from file_lock import FileLock
 
 
 def _own_folder() -> Path | None:
@@ -28,3 +31,17 @@ def settings_file() -> Path:
 def database_file() -> Path:
     """The default database."""
     return (_own_folder() or Path()) / "iot_scanner.db"
+
+
+def _lock_folder() -> Path:
+    return Path(tempfile.gettempdir())
+
+
+def password_lock() -> FileLock:
+    """
+    Held by every scan of this user that tests passwords, whichever program
+    and database it uses. Two at once would each make the allowed number of
+    attempts on the same device.
+    """
+    user = f"-{os.getuid()}" if hasattr(os, "getuid") else ""
+    return FileLock(_lock_folder() / f"iot-scanner{user}.password-lock")

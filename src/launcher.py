@@ -49,19 +49,31 @@ def run() -> int:
 
 def _run() -> int:
     folder = app_paths.settings_file().parent
+    note = folder / "dashboard.json"
     lock = FileLock(folder / "dashboard.lock")
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        first = lock.acquire()
-    except OSError as e:
-        raise StartError(f"It cannot use the folder {folder}, where it keeps "
-                         f"your results and settings: {e}")
-    if not first:
-        return _open_the_running_one(folder / "dashboard.json")
-    try:
-        return _serve(folder / "dashboard.json")
-    finally:
-        lock.release()
+    deadline = time.monotonic() + WAIT_FOR_OTHER_SECONDS
+    while True:
+        try:
+            for needed in (folder, app_paths.database_file().parent):
+                folder = needed
+                needed.mkdir(parents=True, exist_ok=True)
+            first = lock.acquire()
+        except OSError as e:
+            raise StartError(f"It cannot use the folder {folder}, where it "
+                             f"keeps your results and settings: {e}")
+        if first:
+            try:
+                return _serve(note)
+            finally:
+                lock.release()
+        # Another one has the lock: running, still starting, or closing.
+        if _open_the_running_one(note):
+            return 0
+        if time.monotonic() >= deadline:
+            raise StartError(
+                "It is already running, but does not answer. Close its other "
+                "window, or restart the computer, and try again.")
+        time.sleep(0.2)
 
 
 def _serve(note: Path) -> int:
@@ -126,23 +138,18 @@ def _listen() -> socket.socket:
     raise StartError(f"This computer did not let it open a local page: {problem}")
 
 
-def _open_the_running_one(note: Path) -> int:
-    deadline = time.monotonic() + WAIT_FOR_OTHER_SECONDS
-    while True:
-        try:
-            running = json.loads(note.read_text())
-            if _is_running(int(running["port"]), running["instance"]):
-                url = f"http://{HOST}:{running['port']}/"
-                print(f"\n  IoT Scanner is already running. Opening {url}\n")
-                _open_browser(url)
-                return 0
-        except (OSError, ValueError, KeyError, TypeError):
-            pass  # it is still starting
-        if time.monotonic() >= deadline:
-            raise StartError(
-                "It is already running, but does not answer. Close its other "
-                "window, or restart the computer, and try again.")
-        time.sleep(0.2)
+def _open_the_running_one(note: Path) -> bool:
+    """Open its page, if it answers."""
+    try:
+        running = json.loads(note.read_text())
+        if not _is_running(int(running["port"]), running["instance"]):
+            return False
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    url = f"http://{HOST}:{running['port']}/"
+    print(f"\n  IoT Scanner is already running. Opening {url}\n")
+    _open_browser(url)
+    return True
 
 
 def _is_running(port: int, instance: str) -> bool:

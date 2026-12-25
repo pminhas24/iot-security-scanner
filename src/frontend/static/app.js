@@ -51,6 +51,8 @@ function _updatePasswordWarning() {
 // Until the saved settings are in the form, saving it would replace them with
 // the page's own defaults.
 let _settingsLoaded = false;
+// The scan the user is being asked about.
+let _pendingScan = null;
 const SETTINGS_NOT_LOADED = 'Your saved settings could not be loaded, so they ' +
   'cannot be changed now. Close Settings and open it again.';
 
@@ -69,7 +71,7 @@ function _loadSettings() {
       document.getElementById('setting-cve').checked = !!s.enable_cve_lookup;
       _updatePasswordWarning();
       _settingsLoaded = true;
-      _showSettingsError('');
+      _showSettingsError(s.warning || '');
       if (!s.subnet) {
         fetch('/api/network/detect')
           .then(r => r.json())
@@ -106,6 +108,9 @@ function saveSettings(e) {
     }
     _showSettingsError('');
     document.getElementById('settings-panel').classList.add('hidden');
+    // An open question before a scan is about the old settings.
+    _pendingScan = null;
+    _show('scan-confirm', false);
     const button = document.getElementById('settings-btn');
     button.setAttribute('aria-expanded', 'false');
     button.focus();
@@ -141,26 +146,28 @@ async function _getJson(url, options) {
   return reply;
 }
 
-// The scan the user is being asked about.
-let _pendingScan = null;
-
 async function startScan() {
   _showScanError('');
+  const button = document.getElementById('scan-btn');
+  button.disabled = true;  // until the answer is there: one click, one scan
   try {
     const settings = await _getJson('/api/settings');
     const range = settings.subnet || (await _getJson('/api/network/detect')).subnet;
+    const tries = _triesPasswords(settings.scan_depth, settings.dry_run);
     const scan = {
       scan_type: settings.scan_depth || 'full',
       network_range: range || null,
+      tries_passwords: tries,  // what the user is told; the server compares
     };
-    const tries = _triesPasswords(settings.scan_depth, settings.dry_run);
     const confirmed = (settings.confirmed_ranges || []).includes(range);
     if (range && (tries || !confirmed)) {
+      button.disabled = false;
       _askFirst(scan, tries, !confirmed);
     } else {
       await _requestScan(scan, tries);
     }
   } catch (error) {
+    button.disabled = false;
     _showScanError(error.message);
   }
 }
@@ -191,7 +198,7 @@ async function confirmScan(event) {
   cancelScan();
   if (box.required) scan.confirmed_range = scan.network_range;
   try {
-    await _requestScan(scan, false);
+    await _requestScan(scan, scan.tries_passwords);
   } catch (error) {
     _showScanError(error.message);
   }
@@ -215,6 +222,7 @@ async function _requestScan(scan, tries) {
     body: JSON.stringify(scan),
   });
   if (reply.needs_confirmation) {
+    document.getElementById('scan-btn').disabled = false;
     _askFirst({ ...scan, network_range: reply.network_range }, tries, true);
   } else {
     _followScan();

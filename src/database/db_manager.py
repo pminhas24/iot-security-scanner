@@ -16,7 +16,9 @@ logger = logging.getLogger(__name__)
 
 
 # A scan's place in time: when it ended, or was saved in one go.
-ENDED = "COALESCE(s.finished_at, s.scan_timestamp) DESC, s.scan_id DESC"
+# A time in the future is from when the clock was wrong, and so says nothing.
+_END = "COALESCE(s.finished_at, s.scan_timestamp)"
+ENDED = f"{_END} > datetime('now'), {_END} DESC, s.scan_id DESC"
 # A device's records, best first. One that a stopped scan never got to check
 # does not replace an older result.
 BEST_RECORD = ("(s.status = 'incomplete' AND risk_level = 'not_assessed'), "

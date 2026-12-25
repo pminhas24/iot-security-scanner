@@ -281,7 +281,7 @@ python src/cli.py -t 192.168.1.23 -p --fingerprint --vuln-check -v
 
 ## Download and Run (Windows, no Python needed)
 
-A standalone `iot-scanner.exe` is published on the [Releases page](https://github.com/pminhas24/iot-security-scanner/releases). It is the scan-only command-line tool: everything in [Usage](#usage) except the web dashboard (`--web`) and the PostgreSQL option.
+A standalone `iot-scanner.exe` is published on the [Releases page](https://github.com/pminhas24/iot-security-scanner/releases). It contains the dashboard and everything in [Usage](#usage).
 
 **Stopping a scan with Ctrl+C** keeps what was found so far: it is printed, and saved if you used `-o` or `--save-db`, marked as incomplete (`"scan_incomplete": true` on every device in the JSON file). Devices that were not checked yet are listed as not assessed. The exit code is 130. The dashboard goes on showing the last completed scan and says that a later one was stopped.
 

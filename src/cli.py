@@ -246,6 +246,20 @@ def main() -> None:
 
     # --- Scan Pipeline ---
     not_saved = False
+    lock = app_paths.password_lock()
+    if args.vuln_check and not args.dry_run:
+        # Two scans at once would add up their attempts on the same device.
+        try:
+            free = lock.acquire()
+        except OSError as e:
+            print(f"Error: cannot make sure that no other scan is testing "
+                  f"passwords: {e}")
+            sys.exit(1)
+        if not free:
+            print("Error: Another scan is testing passwords, from the dashboard "
+                  "or another window. Wait until it has finished, or use "
+                  "--dry-run.")
+            sys.exit(1)
     try:
         scan_start = time.time()
 
@@ -362,6 +376,8 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\n\nScan cancelled by user.")
         sys.exit(STOPPED)
+    finally:
+        lock.release()
 
     if not_saved:
         sys.exit(1)

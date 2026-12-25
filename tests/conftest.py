@@ -9,11 +9,19 @@ import socket
 
 import pytest
 
+import app_paths
 from scanner import arp_table
 
 
 class RealSocketError(AssertionError):
     """A test tried to open a real socket."""
+
+
+@pytest.fixture(autouse=True)
+def own_password_lock(tmp_path_factory, monkeypatch) -> None:
+    """Keep tests apart from each other and from real scans."""
+    folder = tmp_path_factory.mktemp("lock")
+    monkeypatch.setattr(app_paths, "_lock_folder", lambda: folder)
 
 
 @pytest.fixture(autouse=True)

@@ -3,6 +3,7 @@ A lock on a file that the operating system releases when its holder ends,
 however it ends. It therefore tells a running program from a dead one.
 """
 
+import errno
 import os
 import time
 from pathlib import Path
@@ -28,6 +29,10 @@ else:
         fcntl.flock(file, fcntl.LOCK_UN)
 
 
+# What locking a file that someone else has locked answers.
+HELD = (errno.EACCES, errno.EAGAIN, errno.EDEADLK)
+
+
 class FileLock:
     """One holder at a time, across threads and programs on this computer."""
 
@@ -40,7 +45,7 @@ class FileLock:
         Take the lock, trying for up to "wait" seconds.
 
         Raises:
-            OSError: If the file cannot be created.
+            OSError: If the file cannot be created or locked at all.
         """
         deadline = time.monotonic() + wait
         file = open(self.path, "ab+")
@@ -49,7 +54,10 @@ class FileLock:
                 _lock(file)
                 self._file = file
                 return True
-            except OSError:
+            except OSError as e:
+                if e.errno not in HELD:
+                    file.close()
+                    raise
                 if time.monotonic() >= deadline:
                     file.close()
                     return False

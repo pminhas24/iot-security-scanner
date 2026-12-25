@@ -18,6 +18,7 @@ from werkzeug.exceptions import HTTPException
 
 from api import host_guard, presentation
 from api.network_range import allowed_range
+import app_paths
 from file_lock import FileLock
 from scanner.port_scanner import parse_ports
 
@@ -81,11 +82,16 @@ def create_app(
         if not db.get_active_scan():
             return
         lock = scan_lock()
-        if lock.acquire():
-            try:
-                db.fail_dead_scans()
-            finally:
-                lock.release()
+        try:
+            if not lock.acquire():
+                return
+        except OSError as e:  # still show the results
+            logger.error(f"Cannot tell whether a scan is running: {e}")
+            return
+        try:
+            db.fail_dead_scans()
+        finally:
+            lock.release()
 
     def get_db():
         """Get a DatabaseManager instance."""
@@ -274,6 +280,9 @@ def create_app(
                 may scan. Needed once for each range; without it the answer
                 is 428 with needs_confirmation and the network_range to ask
                 about.
+            tries_passwords: false if the user was told that this scan
+                tries no passwords. It is refused if the settings say
+                otherwise by now.
             scan_type: "discovery" | "quick" | "full" ("quick" never runs
                 password tests)
 
@@ -313,10 +322,9 @@ def create_app(
                     "needs_confirmation": True,
                     "network_range": network_range,
                 }), 428
-            saved["confirmed_ranges"].append(network_range)
             try:
-                settings_config.save(saved)
-            except OSError as e:  # they are asked again next time
+                settings_config.confirm_range(network_range)
+            except Exception as e:  # they are asked again next time
                 logger.warning(f"Could not remember the confirmation: {e}")
         custom_ports = None
         raw_ports = str(saved.get("custom_ports") or "").strip()
@@ -330,12 +338,24 @@ def create_app(
         dry_run = saved["dry_run"]
         enable_cve_lookup = bool(saved.get("enable_cve_lookup", True))
 
-        # Longer than fail_dead_scans() holds it.
-        lock = scan_lock()
+        tries_passwords = scan_type == "full" and not dry_run
+        if tries_passwords and data.get("tries_passwords") is False:
+            return jsonify({"error": (
+                "The settings have changed: this scan would now try default "
+                "passwords. Press Scan My Network again.")}), 409
+
+        # Waits longer than fail_dead_scans() holds the lock.
+        lock, passwords = scan_lock(), app_paths.password_lock()
         try:
             if not lock.acquire(wait=1):
                 return jsonify({"error": "A scan is already running"}), 409
+            if tries_passwords and not passwords.acquire():
+                lock.release()
+                return jsonify({"error": (
+                    "Another scan is testing passwords, for example from the "
+                    "command line. Try again when it has finished.")}), 409
         except OSError as e:
+            lock.release()
             return jsonify({"error": f"The scan could not start: {e}"}), 500
 
         # Create the running scan row now, so that the SSE stream can report
@@ -348,6 +368,7 @@ def create_app(
             finally:
                 guard_db.disconnect()
         except Exception as e:
+            passwords.release()
             lock.release()
             return jsonify({"error": str(e)}), 500
 
@@ -439,6 +460,7 @@ def create_app(
                     logger.error(f"Failed to record scan failure: {fe}")
             finally:
                 db.disconnect()
+                passwords.release()
                 lock.release()
 
         threading.Thread(target=run_scan, name="scan", daemon=True).start()
@@ -464,7 +486,16 @@ def create_app(
     def api_settings_get():
         """GET /api/settings - Return current scan settings."""
         from api import config
-        return jsonify(config.load())
+        try:
+            return jsonify(config.read())
+        except config.Damaged as e:
+            logger.error(str(e))
+            return jsonify({**config.load(), "warning": (
+                "Your settings file is damaged, so these are the standard "
+                "settings. Saving them keeps the damaged file under another "
+                "name.")})
+        except config.Unreadable as e:
+            return jsonify({"error": str(e)}), 500
 
     @app.route("/api/settings", methods=["POST"])
     def api_settings_save():
@@ -482,10 +513,8 @@ def create_app(
                 data["subnet"] = allowed_range(data["subnet"])
         except ValueError as e:
             return jsonify({"error": f"Subnet: {e}"}), 400
-        # Only confirming a scan can add to these.
-        data["confirmed_ranges"] = config.load()["confirmed_ranges"]
         try:
-            config.save(data)
+            config.save_form(data)
         except Exception as e:
             logger.error(f"Failed to save settings: {e}")
             return jsonify({"error": str(e)}), 500
