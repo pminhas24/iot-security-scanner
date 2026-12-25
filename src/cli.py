@@ -16,8 +16,10 @@ dashboard instead (see launcher.py).
 import argparse
 import json
 import logging
+import os
 import sys
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
 import app_paths
@@ -677,9 +679,21 @@ def _save_json(
         if incomplete:
             entry["scan_incomplete"] = True
         data.append(entry)
-    text = json.dumps(data, indent=2)  # before an older file is emptied
-    with open(output_path, "w") as f:
-        f.write(text)
+    text = json.dumps(data, indent=2)
+    path = Path(os.path.realpath(output_path))
+    if path.exists() and not path.is_file():
+        # Such as /dev/stdout: there is nothing to replace.
+        with open(output_path, "w") as f:
+            f.write(text)
+    else:
+        # An older file is only replaced by a whole new one.
+        part = path.with_name(f"{path.name}.{os.getpid()}.part")
+        try:
+            with open(part, "w") as f:
+                f.write(text)
+            os.replace(part, path)
+        finally:
+            part.unlink(missing_ok=True)
     print(f"[+] Results saved to {output_path}")
 
 

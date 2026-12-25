@@ -3,7 +3,7 @@
 {% block title %}Network report | IoT Scanner{% endblock %}
 
 {% block content %}
-{% set summary = report(devices, scan_history, shown_scan, newer_scan, newer_devices or []) %}
+{% set summary = report(devices, scan_history, shown_scan, newer_scan, also_urgent or []) %}
 {% set scan = summary.scan %}
 
 {% set newer = summary.newer %}
@@ -19,12 +19,14 @@
 {% elif newer and newer.status == 'incomplete' %}
   <p class="warning" role="status">
     <strong>The latest scan was stopped before it finished.</strong>
-    {% if summary.newer_urgent %}
-    It found problems that need attention now on
-    {% for d in summary.newer_urgent %}<a href="/device/{{ d.ip_address }}">{{ d.hostname or d.ip_address }}</a>{{ ', ' if not loop.last }}{% endfor %}.
-    {% endif %}
-    The list below is from the last completed scan. For a device that was
-    checked before the stop, its own page shows the newer result.
+    The list below is from {{ shown }}. For a device that was
+    fully checked before the stop, its own page shows the newer result.
+  </p>
+{% endif %}
+{% if also_urgent %}
+  <p class="warning" role="status">
+    <strong>A scan that was stopped early found problems that need attention now</strong> on
+    {% for d in also_urgent %}<a href="/device/{{ d.ip_address }}">{{ d.hostname or d.ip_address }}</a>{{ ', ' if not loop.last }}{% endfor %}.
   </p>
 {% endif %}
 {% if error %}

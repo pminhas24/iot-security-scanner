@@ -270,7 +270,8 @@ class DeviceFingerprinter:
         """
         Match hostname against regex patterns in the signature DB.
 
-        Returns the highest-confidence match.
+        Returns the highest-confidence match, and of two such the longer:
+        "Nest Hub Max" is not a "Nest Hub".
 
         Args:
             hostname: Device hostname.
@@ -279,16 +280,16 @@ class DeviceFingerprinter:
             (DeviceType, confidence) or None.
         """
         best_match = None
-        best_confidence = 0.0
+        best = (0.0, 0)
 
         # "FrontDoorCam" is three words, but "iPhone" is one: look in both.
         words = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", hostname)
         for pattern, (device_type, confidence) in HOSTNAME_PATTERNS.items():
-            if re.search(rf"(?<![a-z])({pattern})(?![a-z])",
-                         f"{hostname} {words}", re.I):
-                if confidence > best_confidence:
+            for name in {hostname, words}:
+                found = re.search(rf"(?<![a-z])({pattern})(?![a-z])", name, re.I)
+                if found and (confidence, len(found[0])) > best:
                     best_match = (device_type, confidence)
-                    best_confidence = confidence
+                    best = (confidence, len(found[0]))
 
         return best_match
 

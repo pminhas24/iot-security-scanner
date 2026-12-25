@@ -88,7 +88,7 @@ docker compose -f docker-compose.prod.yml up -d
 - Do not loosen the password check's limits: attempts, delay, lockout, failed logins per device.
   Every scan that tests passwords holds `app_paths.password_lock()`, so that two never add up.
 - The dashboard only scans private ranges that the user has confirmed; the server checks both.
-- Settings that cannot be read are never replaced by defaults (`api/config.py`).
+- Settings that cannot be read are never overwritten with defaults (`api/config.py`).
 - The `Tailwind` build is not automatic: after editing templates or `styles/app.css`, rebuild `app.css`
   (see README.md).
 

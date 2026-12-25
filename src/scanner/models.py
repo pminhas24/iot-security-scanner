@@ -190,6 +190,7 @@ class CredentialCheck:
         partial      some pairs were refused, then the check had to stop
         failed       tried, but there was no usable answer
         inconclusive it does not clearly refuse a wrong password
+        unconfirmed  a pair seemed to work, but the scan was stopped then
         not_tested   a limit was reached before any pair was tried
         not_offered  there is no password login here to test
         dry_run      nothing was tried because this is a dry run
@@ -200,6 +201,8 @@ class CredentialCheck:
     pairs_tried: int = 0
     pairs_total: int = 0
     reason: str = ""
+    # The last login sent was a default pair, and it seemed to work.
+    seemed_accepted: bool = False
 
 
 @dataclass
@@ -278,10 +281,10 @@ class DeviceScanResult:
         """Why there is no rating, or "" if there is one."""
         if self.risk_level != NOT_ASSESSED:
             return ""
-        if self.stopped:
-            return "the scan was stopped before this device was fully checked"
         if self.errors:
             return f"Check failed: {'; '.join(self.errors)}"
+        if self.stopped:
+            return "the scan was stopped before this device was fully checked"
         report = self.vulnerability_report
         return (report and report.not_assessed_reason
                 or "vulnerability checks were not run")

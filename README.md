@@ -12,10 +12,10 @@ No Python, no installation, no commands.
 
 1. Download `iot-scanner.exe` from the [Releases page](https://github.com/pminhas24/iot-security-scanner/releases) and double-click it. (The dashboard is in the exe from v0.2.0 on.)
 2. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**. It does this because the program is not signed. [Check the download](#more-about-the-exe) first if you want to be sure.
-3. The dashboard opens in your browser. Check that the network it shows is yours and press **Scan My Network**.
+3. The dashboard opens in your browser. Check that the network it shows is yours and press **Scan My Network**. Tick that you own it or have permission, and press **Start Scan**.
 4. To stop, close the small window that opened with it.
 
-The first scan is a **dry run**: it finds your devices but tries no passwords and looks up no known flaws. Turn Dry Run off in **Settings** for the full check. Only scan a network you own or have permission to test.
+The first scan is a **dry run**: it finds your devices but tries no passwords and looks up no known flaws, so a low rating is not the full picture. Turn Dry Run off in **Settings** for the full check. Only scan a network you own or have permission to test.
 
 ---
 

@@ -17,10 +17,12 @@ logger = logging.getLogger(__name__)
 # A time in the future is from when the clock was wrong, and so says nothing.
 _END = "COALESCE(s.finished_at, s.scan_timestamp)"
 ENDED = f"{_END} > datetime('now'), {_END} DESC, s.scan_id DESC"
-# A device's records, best first. One that a stopped scan never got to check
-# does not replace an older result.
-BEST_RECORD = ("(s.status = 'incomplete' AND risk_level = 'not_assessed'), "
-               + ENDED)
+# A device's record that a stopped scan left half done.
+_HALF_DONE = ("(d.check_stopped OR "
+              "(s.status = 'incomplete' AND d.risk_level = 'not_assessed'))")
+_RATING = ("CASE d.risk_level WHEN 'critical' THEN 4000 WHEN 'high' THEN 3000 "
+           "WHEN 'medium' THEN 2000 WHEN 'low' THEN 1000 ELSE 0 END "
+           "+ d.risk_score")
 
 
 class DatabaseError(Exception):
@@ -70,6 +72,7 @@ class DatabaseManager:
         not_assessed_reason TEXT DEFAULT '',
         password_check  TEXT DEFAULT '',
         cve_check       TEXT DEFAULT '',
+        check_stopped   INTEGER DEFAULT 0,
         first_seen      TEXT DEFAULT (datetime('now')),
         last_seen       TEXT DEFAULT (datetime('now')),
         UNIQUE(scan_id, ip_address)
@@ -174,7 +177,8 @@ class DatabaseManager:
         ran": the two were not told apart, so neither is trusted.
         """
         have = {row[1] for row in cursor.execute("PRAGMA table_info(devices)")}
-        if "cve_check" in have:
+        if {"not_assessed_reason", "password_check", "cve_check",
+                "check_stopped"} <= have:
             return
         try:
             # One transaction: another worker may be opening it as well.
@@ -196,6 +200,9 @@ class DatabaseManager:
             if "cve_check" not in have:
                 cursor.execute("ALTER TABLE devices ADD COLUMN "
                                "cve_check TEXT DEFAULT ''")
+            if "check_stopped" not in have:
+                cursor.execute("ALTER TABLE devices ADD COLUMN "
+                               "check_stopped INTEGER DEFAULT 0")
             self._conn.commit()
         except sqlite3.Error:
             self._conn.rollback()
@@ -528,6 +535,7 @@ class DatabaseManager:
             result.not_assessed_reason,
             vr.password_check if vr else "",
             result.cve_check,
+            int(result.stopped),
         )
 
         cursor.execute(
@@ -535,8 +543,8 @@ class DatabaseManager:
                mac_address, vendor, state, os_guess, device_type,
                manufacturer, model, firmware_version, risk_score,
                risk_level, not_assessed_reason, password_check,
-               cve_check)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               cve_check, check_stopped)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             params,
         )
         return cursor.lastrowid
@@ -649,12 +657,23 @@ class DatabaseManager:
     # Query Methods
     # -------------------------------------------------------------------
 
-    # Each device's most recent record.
+    # The record that counts for each device: the latest whole one, or a later
+    # one that was left half done if that is worse. Half a check may add
+    # problems, but says nothing about the ones it did not get to.
     LATEST_DEVICES = f"""
         SELECT device_id FROM (
-            SELECT d2.device_id, ROW_NUMBER() OVER (
-                PARTITION BY d2.ip_address ORDER BY {BEST_RECORD}) AS place
-            FROM devices d2 JOIN scans s ON s.scan_id = d2.scan_id)
+            SELECT device_id, ROW_NUMBER() OVER (
+                PARTITION BY ip_address ORDER BY rating DESC, age) AS place
+            FROM (
+                SELECT *, MIN(CASE WHEN NOT half_done THEN age END) OVER (
+                    PARTITION BY ip_address) AS whole
+                FROM (
+                    SELECT d.device_id, d.ip_address, {_RATING} AS rating,
+                        {_HALF_DONE} AS half_done,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY d.ip_address ORDER BY {ENDED}) AS age
+                    FROM devices d JOIN scans s ON s.scan_id = d.scan_id))
+            WHERE whole IS NULL OR age <= whole)
         WHERE place = 1"""
 
     def get_latest_scan(self) -> Optional[dict]:
@@ -674,6 +693,28 @@ class DatabaseManager:
             f"SELECT * FROM scans s ORDER BY {ENDED} LIMIT 1").fetchone()
         return (dict(row) if row and row["status"] in ("failed", "incomplete")
                 else None)
+
+    def get_urgent_from_stopped_scans(self, shown_scan_id: int) -> list[dict]:
+        """
+        Devices at critical or high risk according to a stopped scan that is
+        newer than the scan shown, or than nothing if that was stopped too.
+        """
+        if self._conn is None:
+            raise DatabaseError("Not connected to database")
+        return [dict(row) for row in self._conn.execute(
+            f"""WITH places AS (
+                    SELECT s.scan_id, s.status,
+                        ROW_NUMBER() OVER (ORDER BY {ENDED}) AS age
+                    FROM scans s),
+                shown AS (SELECT * FROM places WHERE scan_id = ?)
+                SELECT d.ip_address, d.hostname, d.risk_level
+                FROM devices d JOIN places p ON p.scan_id = d.scan_id, shown
+                WHERE p.status = 'incomplete' AND p.scan_id != shown.scan_id
+                AND (p.age < shown.age OR shown.status = 'incomplete')
+                AND d.risk_level IN ('critical', 'high')
+                AND d.device_id IN ({self.LATEST_DEVICES})
+                ORDER BY d.risk_score DESC, d.ip_address""",
+            (shown_scan_id,))]
 
     def get_not_assessed(self) -> list[dict]:
         """Devices whose latest scan cannot say whether they are safe."""
@@ -759,10 +800,8 @@ class DatabaseManager:
         cursor = self._conn.cursor()
 
         cursor.execute(
-            f"""SELECT d.* FROM devices d
-                JOIN scans s ON d.scan_id = s.scan_id
-                WHERE d.ip_address = ?
-                ORDER BY {BEST_RECORD} LIMIT 1""",
+            f"""SELECT * FROM devices WHERE ip_address = ?
+                AND device_id IN ({self.LATEST_DEVICES})""",
             (ip_address,),
         )
         row = cursor.fetchone()

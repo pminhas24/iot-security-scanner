@@ -168,7 +168,9 @@ a home network.
   exact message — that is a finding, not something to work around.
 
 - [ ] **3.5** Double-click the exe in **File Explorer**, not from PowerShell. This
-  step is required: it is how most people will start it.
+  step is required: it is how most people will start it. If you can, use a copy you
+  downloaded with a browser. If "Windows protected your PC" appears now, follow
+  step 3.4 and note it.
 
   **Expected:** a small window that says `IoT Scanner is running` and how to stop
   it, and then a page in the browser with the heading `No scan yet.` The page
@@ -183,11 +185,12 @@ a home network.
 
 - [ ] **3.8** On a second PC (2B): check that the network shown is yours, press
   **Scan My Network**, tick that you own it, and start. In the Sandbox, first
-  enter your home range from step 4.1 in Settings.
+  find your home range as in step 4.1 and enter it in Settings.
 
   **Expected:** you cannot start without the tick; the progress moves; and your
-  router is in the list at the end. The devices are "not assessed", because Dry
-  Run was on. Open one device: its page loads.
+  router is in the list at the end. Devices that answered have a rating, ones that
+  did not are "not assessed". The page says that Dry Run was on, so passwords were
+  not tested and known CVEs were not looked up. Open one device: its page loads.
 
 - [ ] **3.9** Close the small window. **Expected:** the page can no longer be
   reloaded. Double-click the exe once more: the results are still there. The
@@ -416,7 +419,18 @@ These **are failures**:
   Do not treat the absence of CVE findings here as a failure. Step 4.5 is the
   pass/fail test.
 
-- [ ] **4.7** Inside the Sandbox only: copy the results out before closing the
+- [ ] **4.7** Start another scan, and press Ctrl+C after the first
+  `Found device:` line:
+
+  ```powershell
+  .\iot-scanner.exe -r 192.168.1.0/24 -p -o stopped.json
+  ```
+
+  **Expected:** `INCOMPLETE` in the output, the devices found so far, and a file
+  `stopped.json`. When the prompt is back, type `echo "exit code: $LASTEXITCODE"`.
+  It should say 130; note it if it does not.
+
+- [ ] **4.8** Inside the Sandbox only: copy the results out before closing the
   window, because everything in the Sandbox is deleted when it closes:
 
   ```powershell
@@ -424,10 +438,6 @@ These **are failures**:
   ```
 
   They appear on the build machine in `dist\sandbox-out\`.
-
-- [ ] **4.8** Start the scan of step 4.2 again and press Ctrl+C after the first
-  `Found device:` line. **Expected:** `INCOMPLETE` in the output, the devices
-  found so far, and `exit code: 130`.
 
 ---
 
@@ -465,15 +475,15 @@ These **are failures**:
   4.5 CVE finding via helper:       PASS / FAIL / lookup unavailable (reason: )
       CVE check line seen:
   4.6 Real-network CVE lines seen (optional):
-  4.8 Ctrl+C keeps the results:     PASS / FAIL
+  4.7 Ctrl+C keeps the results:     PASS / FAIL
 
   Overall: PASS / FAIL / INCOMPLETE (3.5, 3.8, 4.4 or 4.5 not completed)
 
   Failures and anything odd (exact messages):
   ```
 
-- [ ] **5.2** If everything passed — including steps 4.4 and 4.5 and a run on a
-  clean machine (2A or 2B) — close #5. If 4.4 was not run, or 4.5 only ever
+- [ ] **5.2** If everything passed — including steps 3.5, 3.8, 4.4 and 4.5 and a run on a
+  clean machine (2A or 2B) — close #5. If 3.5, 3.8 or 4.4 was not run, or 4.5 only ever
   showed "lookup unavailable", the result is INCOMPLETE:
   leave #5 open and decide there whether to release without it. The release (#12) must attach the
   exe with the **same build hash** you recorded here. If you rebuild for any

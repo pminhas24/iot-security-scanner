@@ -164,16 +164,20 @@ HOSTNAME_PATTERNS: dict[str, tuple[DeviceType, float]] = {
     r"washer|dryer|fridge|dishwasher|oven": (DeviceType.SMART_APPLIANCE, 0.85),
 
     # Smart Home Hubs
-    r"hub(v\d)?|bridge|smart[-_ ]?things|hue[-_ ]?bridge|hubitat": (DeviceType.SMART_HOME_HUB, 0.7),
+    # "GitHub", "DockerHub" and "EventHub" are not devices.
+    r"(?<!git )(?<!docker )(?<!event )hub(v\d)?|"
+    r"bridge|smart[-_ ]?things|hue[-_ ]?bridge|hubitat": (DeviceType.SMART_HOME_HUB, 0.7),
 
     # Media Players
-    r"roku|chromecast|apple[-_ ]?tv|fire[-_ ]?stick|shield": (DeviceType.MEDIA_PLAYER, 0.9),
+    r"roku|chromecast|(apple|android)[-_ ]?tv|fire[-_ ]?stick|"
+    r"shield": (DeviceType.MEDIA_PLAYER, 0.9),
 
     # Phones
     r"i[-_ ]?phone|android|galaxy|pixel|oneplus": (DeviceType.PHONE, 0.8),
 
     # Computers
-    r"desktop|laptop|workstation|macbook([-_ ]?(pro|air))?|imac": (DeviceType.COMPUTER, 0.8),
+    r"desktop|laptop|workstation|macbook([-_ ]?(pro|air))?|imac|"
+    r"pixel[-_ ]?book": (DeviceType.COMPUTER, 0.8),
     r"raspberry[-_ ]?pi|rpi": (DeviceType.COMPUTER, 0.9),
 
     # NAS

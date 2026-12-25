@@ -91,7 +91,8 @@ expected output and how to read a "lookup unavailable" result.
 
 ## 4. GitHub Actions build (`.github/workflows/build-exe.yml`)
 
-Every push to `v1.0-prep` (and every pull request into it or `main`) builds
+Every push to `v1.0-prep` or `overnight` (and every pull request into `v1.0-prep`
+or `main`) builds
 the exe on a `windows-latest` runner with `scripts\release.ps1`, then checks
 the frozen build:
 
@@ -99,7 +100,9 @@ the frozen build:
    and `nacl` are in the bundle (read from PyInstaller's `PYZ-00.toc`).
 2. `iot-scanner.exe --help` exits 0.
 3. `scripts\smoke_test_no_python.ps1` passes (section 1).
-4. A scan of a mock SSH banner (`OpenSSH 8.9p1`) on 127.0.0.1 identifies the
+4. Started without options, the exe serves the dashboard on demo data, and a
+   second start finds the first (`.github/ci/check_dashboard_exe.py`). No scan runs.
+5. A scan of a mock SSH banner (`OpenSSH 8.9p1`) on 127.0.0.1 identifies the
    service and reports CVEs from a local mock NVD. The workflow points
    `services.nvd.nist.gov` at 127.0.0.1 in the runner's hosts file, so the
    live NVD API is never called; the mock answers with the hand-written

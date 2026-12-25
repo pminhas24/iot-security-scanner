@@ -9,17 +9,18 @@ browser. No commands, and no Python, Nmap, driver or administrator rights needed
 ## Download and run
 
 1. Download `iot-scanner.exe` from this page.
-2. Double-click it. If Windows says it protected your PC, see
-   [Windows SmartScreen](#windows-smartscreen).
+2. Double-click it. If Windows says "Windows protected your PC", click
+   **More info**, then **Run anyway**. It does this because the program is not
+   signed. How to check the download first is described under "Verify the SHA-256".
 3. A small window opens, and then the dashboard in your browser. Keep the small
    window open while you use it.
-4. Check that the network shown is yours, press **Scan My Network**, and confirm
-   that you own the network or have permission to scan it.
+4. Check that the network shown is yours, press **Scan My Network**, tick that you
+   own the network or have permission to scan it, and press **Start Scan**.
 5. To stop the program, close the small window.
 
 **Dry Run** is on at first: the scan finds your devices and their open ports, but
-tries no passwords and looks up no known flaws, so devices are listed as "not
-assessed". For the full check, open **Settings** and turn Dry Run off. The scan
+tries no passwords and looks up no known flaws. The ratings then only cover the
+open ports, so "low" does not mean that a device is safe. For the full check, open **Settings** and turn Dry Run off. The scan
 then tries well-known factory passwords on your devices, at most 3 wrong ones for
 each, and sends the names and versions of the software it finds, nothing else, to
 the public NVD database on the internet.
@@ -30,8 +31,8 @@ the public NVD database on the internet.
 
 - **Started without any option, the program now opens the dashboard.** v0.1.1
   searched your network from the command line instead. If you have a shortcut or
-  script that relies on that, add `-r` with your range. Everything with an option
-  works as before.
+  script that relies on that, add `-r` with your range. With an
+  option it is still the command-line tool; what changed there is listed below.
 - Only this computer can open the dashboard. If port 5000 is taken, it uses
   another one. Starting the program again opens the page that is already running.
 - It asks once for each network whether you may scan it, and refuses addresses
@@ -50,6 +51,8 @@ the public NVD database on the internet.
 
 - The last finished scan stays on the page while a new one runs or if it fails.
   A scan that was killed no longer blocks new ones.
+- Half a check never replaces a worse result: if a scan is stopped, the problems
+  already known for a device stay, and new serious ones are named on the page.
 - Ctrl+C on the command line keeps the results so far, marked as incomplete.
   The exit code is then 130; it was 0.
 - A port is only rated lower for being normal on a kind of device if the kind is
@@ -92,6 +95,10 @@ seconds each, or longer for devices with several services. Only the 20 seconds
 above were measured, and on a simulated network.
 
 ## Reading the results
+
+In the dashboard, each device's page lists its problems, what to do about them, and
+under **Not checked** what could not be checked. The rest of this section is about
+the command line and its JSON file.
 
 ### Known-vulnerability (CVE) check
 
